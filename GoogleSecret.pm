@@ -56,11 +56,11 @@ sub authorize {
     my $state=random();
     my $url='https://accounts.google.com/o/oauth2/v2/auth?'.form(
         client_id=>$c->{client_id},redirect_uri=>$redirect,response_type=>'code',
-        scope=>$scope,prompt=>'select_account',
-        access_type=>'online',code_challenge=>encode_base64url(sha256($verifier)),
+        scope=>$scope,prompt=>($scope eq 'openid'?'select_account':'consent select_account'),
+        access_type=>($scope eq 'openid'?'online':'offline'),code_challenge=>encode_base64url(sha256($verifier)),
         code_challenge_method=>'S256',state=>$state);
     system('/usr/bin/open',$url)==0 or die "auth\n";
-    my $until=time+120;
+    my $until=time+300;
     my $watch=IO::Select->new($server,\*STDIN);
     local $SIG{PIPE}='IGNORE';
     while (time<$until) {
@@ -103,6 +103,7 @@ sub request {
     my $status=$1;
     die "permission\n" if $status==403;
     die "missing\n" if $status==404;
+    die "expired\n" if $status==400 && $raw=~/"error"\s*:\s*"invalid_grant"/;
     die "auth\n" unless $status==200;
     return eval {decode_json($raw)} || die "auth\n";
 }
@@ -110,11 +111,12 @@ sub exchange {
     my ($c,$scope)=@_;
     my $verifier=random();
     my ($code,$redirect)=authorize($c,$verifier,$scope);
-    my $token=request('https://oauth2.googleapis.com/token',form(
+    my $tokens=request('https://oauth2.googleapis.com/token',form(
         client_id=>$c->{client_id},client_secret=>$c->{client_secret},code=>$code,
-        redirect_uri=>$redirect,grant_type=>'authorization_code',code_verifier=>$verifier))->{access_token};
+        redirect_uri=>$redirect,grant_type=>'authorization_code',code_verifier=>$verifier));
+    my $token=$tokens->{access_token};
     die "auth\n" unless ($token//'')=~/\A[A-Za-z0-9._~+\/=-]+\z/;
-    return $token;
+    return $scope eq 'openid' ? $token : $tokens;
 }
 sub identity {
     my $token=exchange(config(),'openid');
