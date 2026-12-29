@@ -65,10 +65,36 @@ final class Tunnel: ObservableObject {
         let preferred=fields[1]=="0" ? "主线" : "备线"
         routeInfo="优先"+preferred+"  ·  主 / 备首包 "+fields[2]+" / "+fields[3]+" ms"
     }
-    func startTUN() {
-        guard running,verified,!global,
-              let url=Bundle.main.url(forResource:"TUN",withExtension:"command") else {return}
-        if !NSWorkspace.shared.open(url) {status="请打开 TUN.command"}
+    @Published var wantsGlobal=false
+    @Published var stage=""
+    private var requested=false
+    private var ticks=0
+    private var bridgeState:String {
+        (try? String(contentsOfFile:"/private/var/run/aerovpn-\(getpid())/state",encoding:.utf8))?
+            .trimmingCharacters(in:.whitespacesAndNewlines) ?? ""
+    }
+    // Fixed build-time script. Shell arguments are the GUI's PID and UID only.
+    private func authorizeBridge() -> Bool {
+        if !bridgeState.isEmpty {return true}
+        let escaped=tunDriver.replacingOccurrences(of:"'",with:"'\\''")
+        let shell="/bin/sh -c '\(escaped)' aero \(getpid()) \(getuid()) </dev/null >/dev/null 2>&1 &"
+        let literal=shell.replacingOccurrences(of:"\\",with:"\\\\").replacingOccurrences(of:"\"",with:"\\\"").replacingOccurrences(of:"\n",with:"\\n")
+        var error:NSDictionary?
+        let script=NSAppleScript(source:"do shell script \"\(literal)\" with administrator privileges")
+        return script?.executeAndReturnError(&error) != nil && error==nil
+    }
+    private func pollBridge() {
+        guard wantsGlobal && requested else {return}
+        ticks+=1
+        let phase=bridgeState
+        switch phase {
+        case "ready": stage="就绪，请断开其他 VPN"
+        case "starting": stage="正在接管路由"
+        case "active": stage="全局 TUN"
+        case "failed": stop(); status="TUN 失败，请重连原 VPN"
+        default:
+            if ticks>12 {stop(); status="未启动 TUN 服务"}
+        }
     }
     @Published var cached = false
     @Published var status = "尚未连接"
@@ -83,6 +109,7 @@ final class Tunnel: ObservableObject {
 
     func stop() {
         updates?.cancel()
+        stage=""; requested=false; ticks=0
         global=false
         routeInfo=""
         monitor?.cancel()
@@ -105,7 +132,7 @@ final class Tunnel: ObservableObject {
             return
         }
         p.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
-        p.arguments = [path, cached ? "cached" : "serve", "en0", smart ? "adaptive":"fixed"]
+        p.arguments = [path, cached ? "cached" : "serve", "en0", smart ? "adaptive":"fixed",wantsGlobal ? "global":"local"]
         p.standardInput = control
         p.standardOutput = output
         p.standardError = output
@@ -158,7 +185,9 @@ final class Tunnel: ObservableObject {
             var count = 0
             while engine === p {
                 if !p.isRunning { stop(); status = "引擎已退出"; return }
-                let active=aeroInterface()
+                pollBridge()
+                guard engine === p else {return}
+                let active=wantsGlobal && aeroInterface()
                 if active != global {
                     global=active
                     verified=false
@@ -189,6 +218,11 @@ final class Tunnel: ObservableObject {
                 verified = r != nil
                 reading.ip = r?.ip ?? "—"
                 reading.firstByte = r?.firstByte ?? "—"
+            }
+            if wantsGlobal && verified && !global && !requested {
+                requested=true
+                stage="准备全局模式"
+                if !authorizeBridge() {stop(); status="未授权全局 TUN";return}
             }
             status = verified ? (global ? "全局 TUN 已连接":"代理已连接") : "出口验证失败"
         }
@@ -242,6 +276,9 @@ struct Flight:View {
 }
 
 struct Dashboard:View {
+    @AppStorage("interfaceLanguage") private var language="system"
+    private func tr(_ value:String)->String { localized(value,language) }
+
     @ObservedObject var tunnel:Tunnel
     @ObservedObject var sync:SyncModel
     @State private var syncOpen=false
@@ -251,55 +288,61 @@ struct Dashboard:View {
                 Image(systemName:"paperplane.fill").font(.title3.bold()).frame(width:38,height:38).background(jade,in:Circle())
                 Text("AeroVPN").font(.system(size:26,weight:.black)).tracking(-1)
                 Spacer()
+                Picker("Language",selection:$language) {
+                    Text(language=="zh" || (language=="system" && Locale.preferredLanguages.first?.hasPrefix("zh")==true) ? "跟随系统":"System").tag("system")
+                    Text("简体中文").tag("zh")
+                    Text("English").tag("en")
+                }.labelsHidden().frame(width:116)
                 Button {syncOpen=true} label:{
-                    Label(sync.busy ? "同步中" : sync.signed ? (sync.enabled ? "自动同步" : "已登录") : "Google 登录与同步",systemImage:"lock.icloud")
+                    Label(sync.busy ? tr("同步中") : sync.signed ? (sync.enabled ? tr("自动同步") : tr("已登录")) : tr("Google 登录与同步"),systemImage:"lock.icloud")
                         .font(.headline).padding(.horizontal,16).frame(height:36).background(.white,in:Capsule())
-                }.buttonStyle(.plain).help(sync.message)
+                }.buttonStyle(.plain).help(tr(sync.message))
             }.padding(.bottom,4)
             HStack(spacing:0) {
                 VStack(alignment:.leading,spacing:10) {
-                    Label(tunnel.smart ? "智能选线 · 故障切换":"主备自动切换",systemImage:"arrow.triangle.branch").font(.headline)
-                    Text(tunnel.status).font(.system(size:36,weight:.heavy)).lineLimit(1).minimumScaleFactor(0.49)
-                    Text("出口 IP   "+tunnel.reading.ip).monospacedDigit().textSelection(.enabled)
+                    Label(tunnel.smart ? tr("智能选线 · 故障切换"):tr("主备自动切换"),systemImage:"arrow.triangle.branch").font(.headline)
+                    Text(tr(tunnel.stage=="就绪，请断开其他 VPN" ? tunnel.stage:tunnel.status)).font(.system(size:36,weight:.heavy)).lineLimit(1).minimumScaleFactor(0.49)
+                    Text(tr("出口 IP   ")+tunnel.reading.ip).monospacedDigit().textSelection(.enabled)
                     Button(action:tunnel.toggle) {
-                        Label(tunnel.running ? "断开连接":"连接代理",systemImage:"power")
+                        Label(tunnel.running ? tr("断开连接"):(tunnel.wantsGlobal ? tr("连接全局 TUN"):tr("连接代理")),systemImage:"power")
                             .font(.system(size:15,weight:.bold)).foregroundStyle(.white)
-                            .frame(width:150,height:44).background(ink,in:Capsule())
+                            .frame(width:180,height:44).background(ink,in:Capsule())
                     }.buttonStyle(.plain).padding(.top,10)
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(.leading,28)
                 Flight(online:tunnel.verified)
             }.background(LinearGradient(colors:[Color(red:0.52,green:1,blue:0.85),jade],startPoint:.topLeading,endPoint:.bottomTrailing))
             .clipShape(RoundedRectangle(cornerRadius:26))
             HStack(spacing:16) {
-                chart("HTTPS 首包",tunnel.reading.firstByte,tunnel.delays,jade,"waveform.path.ecg",false)
-                chart("下载速率",tunnel.reading.speed,tunnel.rates,sun,"arrow.down",true)
+                chart(tr("HTTPS 首包"),tunnel.reading.firstByte,tunnel.delays,jade,"waveform.path.ecg",false)
+                chart(tr("下载速率"),tunnel.reading.speed,tunnel.rates,sun,"arrow.down",true)
             }
             HStack {
                 VStack(alignment:.leading,spacing:4) {
                     Text("HTTP / SOCKS5").font(.caption.bold()).foregroundStyle(.secondary)
                     Text(endpoint).font(.headline.monospacedDigit())
                 }
-                Button(action:tunnel.copy) {Image(systemName:tunnel.copied ? "checkmark":"doc.on.doc")}.buttonStyle(.plain).help("复制地址")
+                Button(action:tunnel.copy) {Image(systemName:tunnel.copied ? "checkmark":"doc.on.doc")}.buttonStyle(.plain).help(tr("复制地址"))
                 Spacer()
-                Picker("节点来源",selection:$tunnel.cached) {
-                    Text("本机").tag(false)
-                    Text("离线缓存").tag(true)
-                }.pickerStyle(.segmented).frame(width:228).disabled(tunnel.running)
+                Picker(tr("节点来源"),selection:$tunnel.cached) {
+                    Text(tr("本机")).tag(false)
+                    Text(tr("离线缓存")).tag(true)
+                }.pickerStyle(.segmented).frame(width:235).disabled(tunnel.running)
             }.padding(18).background(.white,in:RoundedRectangle(cornerRadius:18))
             HStack {
-                Toggle("智能选线",isOn:$tunnel.smart).toggleStyle(.switch).disabled(tunnel.running)
-                    .help("启动并行探测共约 1 MiB，之后每 5 分钟复测，每 30 分钟重测吞吐。")
+                Toggle(tr("智能选线"),isOn:$tunnel.smart).toggleStyle(.switch).disabled(tunnel.running)
+                    .help(tr("启动并行探测共约 1 MiB，之后每 5 分钟复测，每 30 分钟重测吞吐。"))
                 Spacer()
-                Text(tunnel.routeInfo).font(.caption).monospacedDigit()
+                Text(tr(tunnel.routeInfo)).font(.caption).monospacedDigit()
                 Spacer()
-                Button(tunnel.global ? "全局 TUN 运行中":"开启全局 TUN"){tunnel.startTUN()}
-                    .disabled(!tunnel.verified || tunnel.global || tunnel.busy)
-                    .help("先连接代理，终端授权后按提示断开其他 VPN。断开连接会同时停止 TUN。")
+                Picker(tr("模式"),selection:$tunnel.wantsGlobal) {
+                    Text(tr("代理")).tag(false)
+                    Text(tr("全局 TUN")).tag(true)
+                }.labelsHidden().pickerStyle(.segmented).frame(width:155).disabled(tunnel.running)
             }
             HStack {
-                Text(tunnel.global ? "全局 TUN · 断开连接同时退出":"本地代理 · 全局模式需管理员授权")
+                Text(tunnel.stage.isEmpty ? (tunnel.wantsGlobal ? tr("全局模式 · 首次连接需系统确认"):tr("本地代理")) : tr(tunnel.stage))
                 Spacer()
-                Text(sync.message).lineLimit(1).help(sync.message)
+                Text(tr(sync.message)).lineLimit(1).help(tr(sync.message))
                 Link(destination:URL(string:"https://github.com/simplewei/AeroVPN/blob/main/GOOGLE.md")!) {Image(systemName:"questionmark.circle")}
             }.font(.callout).foregroundStyle(.secondary)
         }.padding(24).frame(width:680).foregroundStyle(ink)
@@ -313,12 +356,12 @@ struct Dashboard:View {
                 Image(systemName:icon).font(.headline).frame(width:30,height:30).background(color.opacity(0.42),in:Circle())
                 Text(title).font(.headline)
                 Spacer()
-                Button(download ? "测速 · 5 MB":"检查出口"){tunnel.probe(download:download)}
+                Button(download ? tr("测速 · 5 MB"):tr("检查出口")){tunnel.probe(download:download)}
                     .buttonStyle(.plain).font(.caption.bold()).padding(.horizontal,11).frame(height:26)
                     .background(ink.opacity(0.055),in:Capsule())
                     .disabled(tunnel.busy || !tunnel.running || (download && !tunnel.verified))
             }
-            Text(value).font(.system(size:28,weight:.bold,design:.rounded)).monospacedDigit()
+            Text(tr(value)).font(.system(size:28,weight:.bold,design:.rounded)).monospacedDigit()
             Canvas { ctx,size in
                 let peak = max(1,samples.max() ?? 1)*1.1
                 var line = Path()
@@ -329,7 +372,7 @@ struct Dashboard:View {
                 }
                 ctx.stroke(line,with:.color(color),lineWidth:1.5)
             }.frame(height:24).overlay(alignment:.leading) {
-                if samples.isEmpty {Text("等待采样").font(.caption).foregroundStyle(.secondary)}
+                if samples.isEmpty {Text(tr("等待采样")).font(.caption).foregroundStyle(.secondary)}
             }
         }.padding(18).background(.white,in:RoundedRectangle(cornerRadius:20))
     }
@@ -338,6 +381,9 @@ struct Dashboard:View {
 @main
 @MainActor
 struct AeroVPN: App {
+    @AppStorage("interfaceLanguage") private var language="system"
+    private func tr(_ value:String)->String { localized(value,language) }
+
     @StateObject var sync = SyncModel()
     @StateObject var tunnel = Tunnel()
     @Environment(\.openWindow) var openWindow
@@ -347,15 +393,15 @@ struct AeroVPN: App {
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in tunnel.stop() }
         }.windowStyle(.hiddenTitleBar).windowResizability(.contentSize)
         MenuBarExtra("AeroVPN", systemImage: tunnel.verified ? "paperplane.fill" : "paperplane") {
-            Text(tunnel.status)
-            Button("显示 AeroVPN") {
+            Text(tr(tunnel.status))
+            Button(tr("显示 AeroVPN")) {
                 openWindow(id: "dashboard")
                 NSApp.activate(ignoringOtherApps: true)
             }
-            Button(tunnel.running ? "断开" : "连接") { tunnel.toggle() }
-            Button("测速 · 5 MB") { tunnel.probe(download: true) }.disabled(!tunnel.verified || tunnel.busy)
+            Button(tunnel.running ? tr("断开") : tr("连接")) { tunnel.toggle() }
+            Button(tr("测速 · 5 MB")) { tunnel.probe(download: true) }.disabled(!tunnel.verified || tunnel.busy)
             Divider()
-            Button("退出") { tunnel.stop(); NSApp.terminate(nil) }
+            Button(tr("退出")) { tunnel.stop(); NSApp.terminate(nil) }
         }
     }
 }
