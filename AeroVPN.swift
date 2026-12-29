@@ -151,152 +151,114 @@ final class Tunnel: ObservableObject {
     }
 }
 
-struct Orbit: View {
-    let online: Bool
-    @Environment(\.accessibilityReduceMotion) var reduced
-    // Simplified continent outlines in longitude and latitude for the decorative globe.
-    static let dots: [(Double, Double)] = {
-        let regions: [[(Int,Int)]] = [
-            [(-168,66),(-148,71),(-124,69),(-94,74),(-60,52),(-81,26),(-98,18),(-83,9),(-104,17),(-126,46),(-135,59)],
-            [(-82,9),(-62,10),(-35,-6),(-42,-23),(-55,-36),(-68,-55),(-76,-19)],
-            [(-73,78),(-28,84),(-20,71),(-45,59)],
-            [(-17,16),(-9,36),(13,37),(32,31),(44,12),(51,10),(33,-29),(18,-35),(9,-6),(4,5),(-14,5)],
-            [(-10,36),(-7,51),(10,56),(19,70),(44,66),(75,73),(114,74),(165,68),(179,63),(141,49),(130,37),(108,19),(105,4),(88,23),(78,8),(68,24),(49,29),(40,42),(28,40),(20,47),(10,43)],
-            [(34,31),(57,23),(44,12)],[(112,-23),(132,-11),(145,-14),(154,-30),(142,-39),(129,-32),(114,-35)],
-            [(97,5),(121,-5),(140,-5),(121,-10),(105,-7)],[(129,32),(144,45),(140,35)],[(47,-14),(50,-17),(44,-26)]
-        ]
-        var land = Path()
-        for shape in regions {
-            land.addLines(shape.map { CGPoint(x: $0.0, y: $0.1) })
-            land.closeSubpath()
-        }
-        var result: [(Double,Double)] = []
-        for y in stride(from: -60.0, through: 84, by: 2.5) {
-            for x in stride(from: -180.0, to: 180, by: 2.5) {
-                if land.contains(CGPoint(x:x,y:y),eoFill:true) { result.append((x * .pi/180,y * .pi/180)) }
-            }
-        }
-        return result
-    }()
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1/18, paused: reduced || !online)) { frame in
-            Canvas { ctx, size in
-                let t = online && !reduced ? frame.date.timeIntervalSinceReferenceDate : 0
-                let mint = Color(red:0.31,green:0.98,blue:0.85)
-                let c = CGPoint(x:size.width/2,y:size.height/2)
-                let radius = min(c.x,c.y)*0.76
-                func circle(_ r: Double) -> Path {
-                    Path(ellipseIn:CGRect(x:c.x-r,y:c.y-r,width:2*r,height:2*r))
-                }
-                ctx.fill(circle(radius),with:.radialGradient(Gradient(colors:[.cyan.opacity(0.28),.blue.opacity(0.04),.cyan.opacity(0.18)]),center:c,startRadius:0,endRadius:radius))
+private let ink = Color(red:0.035,green:0.105,blue:0.13)
+private let jade = Color(red:0.02,green:0.87,blue:0.65)
+private let sun = Color(red:1,green:0.83,blue:0.16)
+
+struct Flight:View {
+    var online:Bool
+    @Environment(\.accessibilityReduceMotion) var reduce
+    var body:some View {
+        ZStack {
+            Circle().fill(sun).frame(width:100).offset(x:46,y:-18)
+            Canvas { g,_ in
+                var arc=Path()
+                arc.move(to:.init(x:0,y:190))
+                arc.addCurve(to:.init(x:156,y:121),control1:.init(x:170,y:190),control2:.init(x:10,y:90))
+                g.stroke(arc,with:.color(ink.opacity(0.47)),style:.init(lineWidth:2,lineCap:.round,dash:[3,6]))
                 for i in 0...2 {
-                    ctx.stroke(circle(radius+Double(i)*13),with:.color(.cyan.opacity(i==0 ? 0.44:0.19)),style:StrokeStyle(lineWidth:i==2 ? 3:0.7,dash:i==2 ? [1,7]:[]))
-                }
-                for k in 1...5 {
-                    let s = Double(k)/6
-                    for y in [-1.0,1.0] {
-                        let w = radius*sqrt(1-s*s)
-                        var line=Path()
-                        line.move(to:CGPoint(x:c.x-w,y:c.y+y*radius*s))
-                        line.addLine(to:CGPoint(x:c.x+w,y:c.y+y*radius*s))
-                        ctx.stroke(line,with:.color(.cyan.opacity(0.12)),lineWidth:0.6)
-                    }
-                    let w = radius*s
-                    ctx.stroke(Path(ellipseIn:CGRect(x:c.x-w,y:c.y-radius,width:2*w,height:2*radius)),with:.color(.cyan.opacity(0.12)),lineWidth:0.6)
-                }
-                var points=Path()
-                for (lon,lat) in Self.dots {
-                    let a = lon - 1.48 - t*0.045
-                    guard cos(a)>0 else {continue}
-                    let x = c.x + radius*cos(lat)*sin(a)
-                    let y = c.y - radius*sin(lat)
-                    points.addEllipse(in:CGRect(x:x-1.1,y:y-1.1,width:2.2,height:2.2))
-                }
-                ctx.fill(points,with:.linearGradient(Gradient(colors:[mint,.cyan,.blue]),startPoint:.zero,endPoint:CGPoint(x:size.width,y:size.height)))
-                for i in 0...1 {
-                    var ring = ctx
-                    ring.translateBy(x:c.x,y:c.y)
-                    ring.rotate(by:.degrees(i==0 ? -24:29))
-                    let w = radius * 1.42, h = radius * 0.36
-                    ring.stroke(Path(ellipseIn:CGRect(x:-w,y:-h,width:2*w,height:2*h)),with:.color(mint.opacity(0.36)),lineWidth:0.9)
-                    let a = t*0.75 + Double(i)*3.7
-                    ring.addFilter(.shadow(color:mint,radius:5))
-                    ring.fill(Path(ellipseIn:CGRect(x:w*cos(a)-3,y:h*sin(a)-3,width:6,height:6)),with:.color(mint))
+                    g.stroke(Path(ellipseIn:CGRect(x:130-i*24,y:26-i*24,width:132+i*48,height:132+i*48)),with:.color(.white.opacity(0.38)),lineWidth:1)
                 }
             }
-        }.accessibilityHidden(true)
+            TimelineView(.animation(minimumInterval:1/24,paused:reduce || !online)) { tick in
+                Canvas { g,_ in
+                    func facet(_ color:Color,_ points:[CGPoint]) {
+                        var p=Path()
+                        p.addLines(points)
+                        p.closeSubpath()
+                        g.fill(p,with:.color(color))
+                    }
+                    let nose=CGPoint(x:264,y:34),fold=CGPoint(x:134,y:109),tail=CGPoint(x:138,y:164),wing=CGPoint(x:156,y:121)
+                    facet(Color(red:0.03,green:0.49,blue:0.44),[fold,tail,nose])
+                    facet(Color(red:0.02,green:0.33,blue:0.34),[tail,wing,.init(x:190,y:134)])
+                    facet(.white,[.init(x:55,y:83),fold,nose])
+                    facet(Color(red:0.87,green:1,blue:0.98),[wing,.init(x:221,y:156),nose])
+                    facet(.white,[wing,.init(x:208,y:129),nose])
+                }.shadow(color:ink.opacity(0.17),radius:10,y:14)
+                .offset(y:online && !reduce ? 5*sin(tick.date.timeIntervalSinceReferenceDate*2):0)
+            }
+        }.frame(width:300,height:210).accessibilityHidden(true)
     }
 }
 
-struct Dashboard: View {
-    @ObservedObject var tunnel: Tunnel
+struct Dashboard:View {
+    @ObservedObject var tunnel:Tunnel
+    @ObservedObject var sync:SyncModel
     @State private var syncOpen=false
-    @State private var identity = "验证 Google 身份"
-    var accent: Color { tunnel.verified ? .mint : .cyan }
-    var body: some View {
-        VStack(spacing: 20) {
+    var body:some View {
+        VStack(spacing:16) {
             HStack {
-                Image(systemName:"paperplane.fill").font(.title).foregroundStyle(.cyan)
-                Text("AeroVPN").font(.system(size:24,weight:.bold,design:.rounded))
+                Image(systemName:"paperplane.fill").font(.title3.bold()).frame(width:38,height:38).background(jade,in:Circle())
+                Text("AeroVPN").font(.system(size:26,weight:.black)).tracking(-1)
                 Spacer()
-                Label("主备自动切换",systemImage:"arrow.triangle.branch").foregroundStyle(.secondary)
-                Divider().frame(height:16)
-                Circle().fill(tunnel.verified ? .mint : tunnel.running ? .orange : .gray).frame(width:8,height:8)
-                Text(tunnel.status).fontWeight(.medium)
-            }
-            HStack(spacing: 12) {
-                ZStack {
-                    RadialGradient(colors:[accent.opacity(0.18),.clear],center:.center,startRadius:0,endRadius:175)
-                    Orbit(online:tunnel.verified)
+                Button {syncOpen=true} label:{
+                    Label(sync.busy ? "同步中" : sync.signed ? (sync.enabled ? "自动同步" : "已登录") : "Google 登录与同步",systemImage:"lock.icloud")
+                        .font(.headline).padding(.horizontal,16).frame(height:36).background(.white,in:Capsule())
+                }.buttonStyle(.plain).help(sync.message)
+            }.padding(.bottom,4)
+            HStack(spacing:0) {
+                VStack(alignment:.leading,spacing:10) {
+                    Label("主备自动切换",systemImage:"arrow.triangle.branch").font(.headline)
+                    Text(tunnel.status).font(.system(size:36,weight:.heavy)).lineLimit(1).minimumScaleFactor(0.49)
+                    Text("出口 IP   "+tunnel.reading.ip).monospacedDigit().textSelection(.enabled)
                     Button(action:tunnel.toggle) {
-                        Image(systemName:"power").font(.system(size:32,weight:.medium))
-                            .foregroundStyle(accent).frame(width:78,height:78)
-                            .background(Color(red:0.03,green:0.07,blue:0.13),in:Circle())
-                            .overlay(Circle().stroke(accent,lineWidth:1.6))
-                            .shadow(color:accent.opacity(0.6),radius:16)
-                    }.buttonStyle(.plain).accessibilityLabel(tunnel.running ? "断开" : "连接")
-                }.frame(width:340,height:300)
-                VStack(spacing:12) {
-                    chart("HTTPS 首包",tunnel.reading.firstByte,tunnel.delays,.cyan,"waveform.path.ecg")
-                    chart("下载速率",tunnel.reading.speed,tunnel.rates,.mint,"arrow.down.to.line")
-                    HStack {
-                        Button("检查出口") { tunnel.probe() }
-                        Button("测速 · 5 MB") { tunnel.probe(download:true) }.disabled(!tunnel.verified)
-                    }.controlSize(.large).disabled(tunnel.busy || !tunnel.running)
-                }.frame(width:245)
+                        Label(tunnel.running ? "断开代理":"连接代理",systemImage:"power")
+                            .font(.system(size:15,weight:.bold)).foregroundStyle(.white)
+                            .frame(width:150,height:44).background(ink,in:Capsule())
+                    }.buttonStyle(.plain).padding(.top,10)
+                }.frame(maxWidth:.infinity,alignment:.leading).padding(.leading,28)
+                Flight(online:tunnel.verified)
+            }.background(LinearGradient(colors:[Color(red:0.52,green:1,blue:0.85),jade],startPoint:.topLeading,endPoint:.bottomTrailing))
+            .clipShape(RoundedRectangle(cornerRadius:26))
+            HStack(spacing:16) {
+                chart("HTTPS 首包",tunnel.reading.firstByte,tunnel.delays,jade,"waveform.path.ecg",false)
+                chart("下载速率",tunnel.reading.speed,tunnel.rates,sun,"arrow.down",true)
             }
             HStack {
-                Label("出口 IP",systemImage:"globe.asia.australia").foregroundStyle(.secondary)
-                Text(tunnel.reading.ip).textSelection(.enabled)
+                VStack(alignment:.leading,spacing:4) {
+                    Text("HTTP / SOCKS5").font(.caption.bold()).foregroundStyle(.secondary)
+                    Text(endpoint).font(.headline.monospacedDigit())
+                }
+                Button(action:tunnel.copy) {Image(systemName:tunnel.copied ? "checkmark":"doc.on.doc")}.buttonStyle(.plain).help("复制地址")
                 Spacer()
-                Text("HTTP / SOCKS5").foregroundStyle(.secondary)
-                Text(endpoint)
-                Button(action:tunnel.copy) {Image(systemName:tunnel.copied ? "checkmark":"doc.on.doc")}
-                    .buttonStyle(.plain).foregroundStyle(accent)
-            }.monospacedDigit().padding(16).background(.white.opacity(0.055),in:RoundedRectangle(cornerRadius:14))
-            HStack {
-                Picker("节点凭据",selection:$tunnel.cached) {
+                Picker("节点来源",selection:$tunnel.cached) {
                     Text("本机").tag(false)
                     Text("离线缓存").tag(true)
-                }.frame(width:214).disabled(tunnel.running)
-                Button("加密同步"){syncOpen=true}.disabled(tunnel.running)
-                    .sheet(isPresented:$syncOpen){SyncPanel()}
+                }.pickerStyle(.segmented).frame(width:228).disabled(tunnel.running)
+            }.padding(18).background(.white,in:RoundedRectangle(cornerRadius:18))
+            HStack {
+                Text("仅代理手动配置的应用")
                 Spacer()
-                Button(identity) { verify() }.disabled(identity=="等待授权…")
-                Link(destination:URL(string:"https://github.com/simplewei/AeroVPN/blob/main/GOOGLE.md")!) {
-                    Image(systemName:"questionmark.circle")
-                }
-            }
-            Text(tunnel.cached ? "离线缓存由钥匙串解锁 · 仅代理手动配置的应用" : "点击电源启动本地代理  ·  仅代理手动配置的应用  ·  身份验证不读取云端密钥")
-                .font(.caption).foregroundStyle(.secondary)
-        }.padding(28).frame(width:668)
-        .background(LinearGradient(colors:[Color(red:0.04,green:0.12,blue:0.19),Color(red:0.025,green:0.04,blue:0.09)],startPoint:.topLeading,endPoint:.bottomTrailing).ignoresSafeArea())
-        .preferredColorScheme(.dark)
+                Text(sync.message).lineLimit(1).help(sync.message)
+                Link(destination:URL(string:"https://github.com/simplewei/AeroVPN/blob/main/GOOGLE.md")!) {Image(systemName:"questionmark.circle")}
+            }.font(.callout).foregroundStyle(.secondary)
+        }.padding(24).frame(width:680).foregroundStyle(ink)
+        .background(Color(red:0.946,green:0.959,blue:0.965).ignoresSafeArea())
+        .sheet(isPresented:$syncOpen){SyncPanel(sync:sync)}
+        .preferredColorScheme(.light)
     }
-    func chart(_ title:String,_ value:String,_ samples:[Double],_ color:Color,_ icon:String) -> some View {
-        VStack(alignment:.leading,spacing:9) {
-            Label(title,systemImage:icon).foregroundStyle(color)
-            Text(value).font(.system(size:25,weight:.semibold,design:.rounded)).monospacedDigit()
+    func chart(_ title:String,_ value:String,_ samples:[Double],_ color:Color,_ icon:String,_ download:Bool) -> some View {
+        VStack(alignment:.leading,spacing:10) {
+            HStack {
+                Image(systemName:icon).font(.headline).frame(width:30,height:30).background(color.opacity(0.42),in:Circle())
+                Text(title).font(.headline)
+                Spacer()
+                Button(download ? "测速 · 5 MB":"检查出口"){tunnel.probe(download:download)}
+                    .buttonStyle(.plain).font(.caption.bold()).padding(.horizontal,11).frame(height:26)
+                    .background(ink.opacity(0.055),in:Capsule())
+                    .disabled(tunnel.busy || !tunnel.running || (download && !tunnel.verified))
+            }
+            Text(value).font(.system(size:28,weight:.bold,design:.rounded)).monospacedDigit()
             Canvas { ctx,size in
                 let peak = max(1,samples.max() ?? 1)*1.1
                 var line = Path()
@@ -309,36 +271,19 @@ struct Dashboard: View {
             }.frame(height:24).overlay(alignment:.leading) {
                 if samples.isEmpty {Text("等待采样").font(.caption).foregroundStyle(.secondary)}
             }
-        }.padding(14).background(.white.opacity(0.05),in:RoundedRectangle(cornerRadius:16))
-        .overlay(RoundedRectangle(cornerRadius:16).stroke(color.opacity(0.17)))
-    }
-    func verify() {
-        guard let path=Bundle.main.path(forResource:"engine",ofType:"pl") else {return}
-        identity="等待授权…"
-        Task {
-            let ok = await Task.detached {
-                let p=Process(), control=Pipe()
-                p.executableURL=URL(fileURLWithPath:"/usr/bin/perl")
-                p.arguments=[path,"identity"]
-                p.standardInput=control
-                p.standardOutput=FileHandle.nullDevice
-                p.standardError=FileHandle.nullDevice
-                do {try p.run()} catch {return false}
-                p.waitUntilExit()
-                return p.terminationStatus==0
-            }.value
-            identity=ok ? "Google 验证成功 ✓" : "重试 Google 验证"
-        }
+        }.padding(18).background(.white,in:RoundedRectangle(cornerRadius:20))
     }
 }
 
 @main
+@MainActor
 struct AeroVPN: App {
+    @StateObject var sync = SyncModel()
     @StateObject var tunnel = Tunnel()
     @Environment(\.openWindow) var openWindow
     var body: some Scene {
         Window("AeroVPN", id: "dashboard") {
-            Dashboard(tunnel: tunnel)
+            Dashboard(tunnel:tunnel,sync:sync)
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in tunnel.stop() }
         }.windowStyle(.hiddenTitleBar).windowResizability(.contentSize)
         MenuBarExtra("AeroVPN", systemImage: tunnel.verified ? "paperplane.fill" : "paperplane") {
