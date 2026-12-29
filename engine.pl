@@ -22,15 +22,29 @@ if ($mode eq 'identity') {
     print $ok ? "VERIFIED\n" : "FAILED\n";
     exit($ok ? 0 : 1);
 }
+if ($mode eq 'drive-auth') {
+    die "pipe\n" if -t STDOUT;
+    my $token=eval { GoogleSecret::exchange(GoogleSecret::config(),'openid https://www.googleapis.com/auth/drive.appdata') };
+    exit 1 unless $token;
+    print $token;
+    exit;
+}
 my $iface=shift // 'en0';
 die "interface\n" unless $iface =~ /^en\d+$/;
 die "core\n" unless -x $core;
+my $data;
+if ($mode eq 'cached') {
+    my $json=<STDIN>;
+    die "profile\n" unless defined $json && length($json)<1048576;
+    $data=eval { decode_json($json) } or die "profile\n";
+} else {
 opendir my $d,$dir or die "profile\n";
 my @files=grep {/\.json$/ && -f "$dir/$_" && !-l "$dir/$_"} readdir $d;
 die "profile\n" unless @files==1;
 open my $in,'<',"$dir/$files[0]" or die "profile\n";
-my $data=eval { local $/; decode_json(<$in>) } or die "profile\n";
+$data=eval { local $/; decode_json(<$in>) } or die "profile\n";
 close $in;
+}
 my @all=@{$data->{outbounds}};
 my ($group)=grep {$_->{type} eq 'fallback'} @all;
 die "fallback\n" unless $group && @{$group->{outbounds}}==2;
@@ -46,14 +60,11 @@ for my $tag (@{$group->{outbounds}}) {
         tls=>{enabled=>JSON::PP::true,server_name=>$n->{tls}{server_name}},
         transport=>{type=>'ws',path=>$ws->{path},headers=>{Host=>$ws->{headers}{Host}//$n->{tls}{server_name}}}};
 }
-if ($mode eq 'google') {
-    my $value=eval {GoogleSecret::secret(shift @ARGV // 'latest')};
-    if (!$value) {
-        my ($reason)=$@=~/\A(setup|auth|network|denied|permission|missing|version|format|timeout)\n/;
-        print (($reason // 'auth')."\n");
-        exit 1;
-    }
-    $_->{uuid}=$value for @nodes;
+my $route={type=>'fallback',tag=>'auto',outbounds=>['route0','route1'],blacklist_timeout=>'1m0s'};
+if ($mode eq 'export-profile') {
+    die "pipe\n" if -t STDOUT;
+    print encode_json({outbounds=>[$route,@nodes]});
+    exit;
 }
 if ($mode eq 'test-backup') {
     $nodes[0]{server}='127.0.0.1';
