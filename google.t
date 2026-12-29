@@ -27,25 +27,20 @@ ok(!GoogleSecret::callback($req,'other','ok'),'reject wrong host');
 is(GoogleSecret::form(a=>'x& y'), 'a=x%26%20y','form escaping');
 {
     no warnings 'redefine';
-    my $id=join '-',map {'0'x$_} (8,4,4,4,12);
-    my $data=$id;
-    local *GoogleSecret::authorize=sub {return ('example','http://127.0.0.1:1/')};
+    local *GoogleSecret::authorize=sub {
+        is($_[2],'openid','identity-only scope');
+        return ('example','http://127.0.0.1:1/');
+    };
     local *GoogleSecret::request=sub {
         my ($url,$body,$bearer)=@_;
         if (!$bearer) {
-            is($url,'https://oauth2.googleapis.com/token','fixed exchange endpoint');
-            like($body,qr/code_verifier=/,'verifier sent');
+            is($url,'https://oauth2.googleapis.com/token','exchange endpoint');
+            like($body,qr/code_verifier=/,'PKCE');
             return {access_token=>'test'};
         }
-        is($url,'https://secretmanager.googleapis.com/v1/projects/example-cloud/secrets/aerovpn-vless/versions/2:access','pinned version');
-        is($body,"Authorization: Bearer test\n",'auth header');
-        return {payload=>{data=>encode_base64($data,'')}};
+        is($url,'https://openidconnect.googleapis.com/v1/userinfo','identity endpoint');
+        return {sub=>'fixture'};
     };
-    ok(GoogleSecret::secret('2') eq $id,'valid response');
-    $data='invalid';
-    eval {GoogleSecret::secret('2')};
-    is($@,"format\n",'reject malformed credential');
-    eval {GoogleSecret::secret('../')};
-    is($@,"version\n",'reject unexpected path');
+    ok(GoogleSecret::identity(),'verified');
 }
 done_testing();
