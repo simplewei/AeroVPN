@@ -218,6 +218,9 @@ struct Drive {
 }
 
 struct SyncPanel:View {
+    @AppStorage("interfaceLanguage") private var language="system"
+    private func tr(_ value:String)->String { localized(value,language) }
+
     @Environment(\.dismiss) var dismiss
     @State private var code=""
     @ObservedObject var sync:SyncModel
@@ -225,19 +228,19 @@ struct SyncPanel:View {
     @State private var recovery=""
     var body:some View {
         VStack(alignment:.leading,spacing:16) {
-            Label("Google Drive 加密同步",systemImage:"lock.icloud.fill").font(.title2.bold()).foregroundStyle(Color(red:0,green:0.42,blue:0.34))
+            Label(tr("Google Drive 加密同步"),systemImage:"lock.icloud.fill").font(.title2.bold()).foregroundStyle(Color(red:0,green:0.42,blue:0.34))
             HStack {
-                Toggle("自动同步",isOn:Binding(get:{sync.enabled},set:{sync.setAuto($0)})).toggleStyle(.switch).disabled(!sync.signed)
+                Toggle(tr("自动同步"),isOn:Binding(get:{sync.enabled},set:{sync.setAuto($0)})).toggleStyle(.switch).disabled(!sync.signed)
                 Spacer()
-                Button(sync.signed ? "立即同步" : "Google 登录并同步") {sync.run(nil)}
-                if sync.signed {Button("退出登录"){sync.logout()}}
+                Button(sync.signed ? tr("立即同步") : tr("Google 登录并同步")) {sync.run(nil)}
+                if sync.signed {Button(tr("退出登录")){sync.logout()}}
             }.disabled(busy)
-            Text("后台无法读取钥匙串时暂停同步。手动同步可能分别请求 Google 令牌和节点密钥。仅上传 AES-256-GCM 密文，恢复时只更新 AeroVPN 缓存。").fixedSize(horizontal:false,vertical:true)
-            SecureField("新设备请粘贴恢复码，本机留空",text:$code)
+            Text(tr("后台无法读取钥匙串时暂停同步。手动同步可能分别请求 Google 令牌和节点密钥。仅上传 AES-256-GCM 密文，恢复时只更新 AeroVPN 缓存。")).fixedSize(horizontal:false,vertical:true)
+            SecureField(tr("新设备请粘贴恢复码，本机留空"),text:$code)
             HStack {
-                Button("备份本机节点") {run(true)}.disabled(!code.isEmpty)
-                Button("恢复最新备份") {run(false)}
-                Button(recovery.isEmpty ? "查看恢复码" : "隐藏恢复码") {
+                Button(tr("备份本机节点")) {run(true)}.disabled(!code.isEmpty)
+                Button(tr("恢复最新备份")) {run(false)}
+                Button(recovery.isEmpty ? tr("查看恢复码") : tr("隐藏恢复码")) {
                     if !recovery.isEmpty {recovery="";return}
                     do {recovery=try Vault.lookup(Data(contentsOf:Vault.file)).base64EncodedString()}
                     catch {sync.message="请先在原设备完成备份"}
@@ -246,18 +249,133 @@ struct SyncPanel:View {
             if !recovery.isEmpty {
                 Text(recovery).font(.system(.body,design:.monospaced)).textSelection(.enabled).privacySensitive()
             }
-            Text("请把恢复码另存到密码管理器。丢失恢复码和本机钥匙串后无法解密。不要将恢复码发给他人。").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            Text(tr("请把恢复码另存到密码管理器。丢失恢复码和本机钥匙串后无法解密。不要将恢复码发给他人。")).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             HStack {
                 if busy {ProgressView().controlSize(.small)}
-                Text(sync.message).font(.callout)
+                Text(tr(sync.message)).font(.callout)
                 Spacer()
-                Button("完成"){dismiss()}.disabled(busy)
+                Button(tr("完成")){dismiss()}.disabled(busy)
             }
-        }.padding(24).frame(width:470).interactiveDismissDisabled(busy)
+        }.padding(24).frame(width:530).interactiveDismissDisabled(busy)
     }
     func run(_ upload:Bool) {
         recovery=""
         sync.run(upload,code:code.trimmingCharacters(in:.whitespacesAndNewlines))
         code=""
     }
+}
+
+private let englishUI:[String:String]=[
+    "主线":"Primary",
+    "备线":"Backup",
+    "优先":"Prefer ",
+    "  ·  主 / 备首包 ":"  ·  TTFB ",
+    "就绪，请断开其他 VPN":"Ready · Disconnect other VPN",
+    "正在接管路由":"Starting TUN",
+    "全局 TUN":"Global TUN",
+    "TUN 失败，请重连原 VPN":"TUN failed · Restore VPN",
+    "未启动 TUN 服务":"TUN service unavailable",
+    "尚未连接":"Not connected",
+    "已断开":"Disconnected",
+    "找不到引擎脚本":"Missing engine",
+    "请先恢复云端备份":"Restore a backup first",
+    "无法启动引擎":"Engine failed to start",
+    "缓存载入失败":"Cache unavailable",
+    "正在优选线路":"Testing routes",
+    "正在启动":"Starting",
+    "请先配置 Google 登录":"Set up Google sign-in",
+    "授权失败或已取消":"Sign-in canceled",
+    "网络错误或授权超时":"Network or sign-in timeout",
+    "请检查 API 和 IAM 权限":"Check API permissions",
+    "请检查密钥格式和版本":"Check key format",
+    "本地端口已占用":"Port already in use",
+    "请安装 Hiddify":"Install Hiddify",
+    "请检查主备配置":"Check route settings",
+    "启动失败，请检查配置":"Check configuration",
+    "引擎已退出":"Engine stopped",
+    "正在测速":"Speed test",
+    "正在验证出口":"Checking exit",
+    "失败":"Failed",
+    "准备全局模式":"Preparing TUN",
+    "未授权全局 TUN":"TUN not authorized",
+    "全局 TUN 已连接":"TUN connected",
+    "代理已连接":"Proxy connected",
+    "出口验证失败":"Exit check failed",
+    "同步中":"Syncing",
+    "自动同步":"Auto sync",
+    "已登录":"Signed in",
+    "Google 登录与同步":"Google sign-in & sync",
+    "智能选线 · 故障切换":"Smart routing · Failover",
+    "主备自动切换":"Automatic failover",
+    "出口 IP   ":"Exit IP   ",
+    "断开连接":"Disconnect",
+    "连接全局 TUN":"Connect TUN",
+    "连接代理":"Connect proxy",
+    "HTTPS 首包":"HTTPS TTFB",
+    "下载速率":"Download",
+    "复制地址":"Copy address",
+    "节点来源":"Source",
+    "本机":"Local",
+    "离线缓存":"Cache",
+    "智能选线":"Smart routing",
+    "启动并行探测共约 1 MiB，之后每 5 分钟复测，每 30 分钟重测吞吐。":"Probes use about 1 MiB at startup. Health checks run every 5 minutes and throughput checks every 30 minutes.",
+    "模式":"Mode",
+    "代理":"Proxy",
+    "全局模式 · 首次连接需系统确认":"Global TUN · System approval on first use",
+    "本地代理":"Local proxy",
+    "测速 · 5 MB":"Test · 5 MB",
+    "检查出口":"Check exit",
+    "等待采样":"No samples yet",
+    "显示 AeroVPN":"Show AeroVPN",
+    "断开":"Disconnect",
+    "连接":"Connect",
+    "退出":"Quit",
+    "请重新登录 Google":"Sign in to Google again",
+    "请检查 Google 授权或桌面客户端配置":"Check Google authorization and desktop credentials",
+    "请启用 Drive API 并允许应用专用存储":"Enable the Drive API and allow app data access",
+    "钥匙串不可用，或本机没有匹配的恢复码":"Keychain locked or recovery key missing",
+    "恢复码错误、配置无效或密文已损坏":"Invalid recovery key, profile or ciphertext",
+    "该账号还没有 AeroVPN 备份":"No backup for this account",
+    "Drive 请求失败，请检查网络后重试":"Drive request failed. Check your connection.",
+    "未找到受支持的 Hiddify 主备配置":"No compatible Hiddify profile",
+    "同步冲突，请选择备份或恢复":"Sync conflict. Choose backup or restore.",
+    "上传后回读校验失败，未替换本机缓存":"Verification failed. Local cache unchanged.",
+    "配置一致":"Already up to date",
+    "已上传，回读与解密校验通过":"Uploaded and verified",
+    "已同步":"Synced",
+    "已恢复到离线缓存":"Restored to cache",
+    "Google Drive 加密同步":"Encrypted Google Drive sync",
+    "立即同步":"Sync now",
+    "Google 登录并同步":"Sign in & sync",
+    "退出登录":"Sign out",
+    "后台无法读取钥匙串时暂停同步。手动同步可能分别请求 Google 令牌和节点密钥。仅上传 AES-256-GCM 密文，恢复时只更新 AeroVPN 缓存。":"Sync pauses when Keychain access is blocked. Manual sync may request access to the Google token and encryption key. Only AES-256-GCM ciphertext is uploaded. Restore updates the AeroVPN cache only.",
+    "新设备请粘贴恢复码，本机留空":"Recovery key on new devices only",
+    "备份本机节点":"Back up",
+    "恢复最新备份":"Restore latest",
+    "查看恢复码":"Show recovery key",
+    "隐藏恢复码":"Hide recovery key",
+    "请先在原设备完成备份":"Back up on the original device first",
+    "请把恢复码另存到密码管理器。丢失恢复码和本机钥匙串后无法解密。不要将恢复码发给他人。":"Store your recovery key in a password manager. If you lose both the key and Keychain access, backups cannot be recovered. Never share this key.",
+    "完成":"Done",
+    "同步已暂停":"Sync paused",
+    "Google 已登录":"Google signed in",
+    "已退出，保留本机加密缓存":"Signed out. Encrypted cache retained.",
+    "钥匙串访问失败":"Keychain access failed",
+    "自动同步已暂停":"Auto sync paused",
+    "请在浏览器完成首次授权":"Complete sign-in in your browser",
+    "正在同步…":"Syncing…",
+    "授权已过期，请重新登录":"Access expired. Sign in again.",
+    "钥匙串需要确认，同步已暂停。可手动同步":"Keychain access required. Sync paused.",
+    "同步未完成，请检查网络或存储权限":"Check your network or storage permissions",
+]
+func localized(_ text:String,_ language:String)->String {
+    let zh = language=="zh" || (language=="system" && (Locale.preferredLanguages.first ?? "").hasPrefix("zh"))
+    if zh {return text}
+    if let exact=englishUI[text] {return exact}
+    let parts=text.components(separatedBy:" · ")
+    if parts.count==2,let title=englishUI[parts[0]] {return title+" · "+parts[1]}
+    if text.hasPrefix("优先") {
+        return text.replacingOccurrences(of:"优先主线",with:"Primary").replacingOccurrences(of:"优先备线",with:"Backup").replacingOccurrences(of:"主 / 备首包",with:"TTFB")
+    }
+    return text
 }
