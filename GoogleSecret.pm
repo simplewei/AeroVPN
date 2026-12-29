@@ -49,14 +49,14 @@ sub callback {
     return;
 }
 sub authorize {
-    my ($c,$verifier)=@_;
+    my ($c,$verifier,$scope)=@_;
     my $server=IO::Socket::INET->new(LocalAddr=>'127.0.0.1',LocalPort=>0,Listen=>4) or die "auth\n";
     my $host='127.0.0.1:'.$server->sockport;
     my $redirect="http://$host/";
     my $state=random();
     my $url='https://accounts.google.com/o/oauth2/v2/auth?'.form(
         client_id=>$c->{client_id},redirect_uri=>$redirect,response_type=>'code',
-        scope=>'https://www.googleapis.com/auth/cloud-platform',prompt=>'select_account',
+        scope=>$scope,prompt=>'select_account',
         access_type=>'online',code_challenge=>encode_base64url(sha256($verifier)),
         code_challenge_method=>'S256',state=>$state);
     system('/usr/bin/open',$url)==0 or die "auth\n";
@@ -110,12 +110,7 @@ sub secret {
     my ($version)=@_;
     die "version\n" unless $version=~/\A(?:latest|[1-9][0-9]{0,17})\z/;
     my $c=config();
-    my $verifier=random();
-    my ($code,$redirect)=authorize($c,$verifier);
-    my $token=request('https://oauth2.googleapis.com/token',form(
-        client_id=>$c->{client_id},client_secret=>$c->{client_secret},code=>$code,
-        redirect_uri=>$redirect,grant_type=>'authorization_code',code_verifier=>$verifier))->{access_token};
-    die "auth\n" unless ($token//'')=~/\A[A-Za-z0-9._~+\/=-]+\z/;
+    my $token=exchange($c,'https://www.googleapis.com/auth/cloud-platform');
     my $path="projects/$c->{project_id}/secrets/aerovpn-vless/versions/$version";
     my $reply=request("https://secretmanager.googleapis.com/v1/$path:access","Authorization: Bearer $token\n",1);
     my $data=$reply->{payload}{data}//'';
@@ -124,5 +119,21 @@ sub secret {
     $uuid=~s/\r?\n\z//;
     die "format\n" unless $uuid=~/\A[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\z/i;
     return $uuid;
+}
+sub exchange {
+    my ($c,$scope)=@_;
+    my $verifier=random();
+    my ($code,$redirect)=authorize($c,$verifier,$scope);
+    my $token=request('https://oauth2.googleapis.com/token',form(
+        client_id=>$c->{client_id},client_secret=>$c->{client_secret},code=>$code,
+        redirect_uri=>$redirect,grant_type=>'authorization_code',code_verifier=>$verifier))->{access_token};
+    die "auth\n" unless ($token//'')=~/\A[A-Za-z0-9._~+\/=-]+\z/;
+    return $token;
+}
+sub identity {
+    my $token=exchange(config(),'openid');
+    my $who=request('https://openidconnect.googleapis.com/v1/userinfo',"Authorization: Bearer $token\n",1);
+    die "auth\n" unless length($who->{sub}//'');
+    return 1;
 }
 1;
