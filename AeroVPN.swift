@@ -39,8 +39,7 @@ func measure(download: Bool) -> Reading? {
 final class Tunnel: ObservableObject {
     @Published var delays = [Double]()
     @Published var rates = [Double]()
-    @Published var google = false
-    @Published var version = "latest"
+    @Published var cached = false
     @Published var status = "尚未连接"
     @Published var reading = Reading()
     @Published var running = false
@@ -72,18 +71,27 @@ final class Tunnel: ObservableObject {
             return
         }
         p.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
-        p.arguments = [path, google ? "google" : "serve", "en0", version]
+        p.arguments = [path, cached ? "cached" : "serve", "en0"]
         p.standardInput = control
         p.standardOutput = output
         p.standardError = output
         p.environment = ["HOME": NSHomeDirectory(), "TMPDIR": NSTemporaryDirectory(), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
+        var payload:Data?
+        if cached {
+            do {payload=try Vault.cached()+Data([10])}
+            catch {status="请先恢复云端备份";return}
+        }
         do { try p.run() } catch { status = "无法启动引擎"; return }
+        if let payload {
+            do {try control.fileHandleForWriting.write(contentsOf:payload)}
+            catch {try? control.fileHandleForWriting.close();status="缓存载入失败";return}
+        }
         input = control
         engine = p
         delays = []; rates = []
         running = true
         busy = true
-        status = google ? "等待 Google 授权" : "正在启动"
+        status = "正在启动"
         monitor = Task {
             let reply = await Task.detached {
                 String(decoding: output.fileHandleForReading.availableData, as: UTF8.self)
@@ -222,6 +230,7 @@ struct Orbit: View {
 
 struct Dashboard: View {
     @ObservedObject var tunnel: Tunnel
+    @State private var syncOpen=false
     @State private var identity = "验证 Google 身份"
     var accent: Color { tunnel.verified ? .mint : .cyan }
     var body: some View {
@@ -266,20 +275,19 @@ struct Dashboard: View {
                     .buttonStyle(.plain).foregroundStyle(accent)
             }.monospacedDigit().padding(16).background(.white.opacity(0.055),in:RoundedRectangle(cornerRadius:14))
             HStack {
-                Picker("节点凭据",selection:$tunnel.google) {
+                Picker("节点凭据",selection:$tunnel.cached) {
                     Text("本机").tag(false)
-                    Text("Secret Manager").tag(true)
+                    Text("离线缓存").tag(true)
                 }.frame(width:214).disabled(tunnel.running)
-                if tunnel.google {
-                    TextField("版本",text:$tunnel.version).frame(width:62).disabled(tunnel.running)
-                }
+                Button("加密同步"){syncOpen=true}.disabled(tunnel.running)
+                    .sheet(isPresented:$syncOpen){SyncPanel()}
                 Spacer()
                 Button(identity) { verify() }.disabled(identity=="等待授权…")
                 Link(destination:URL(string:"https://github.com/simplewei/AeroVPN/blob/main/GOOGLE.md")!) {
                     Image(systemName:"questionmark.circle")
                 }
             }
-            Text(tunnel.google ? "云端凭据需要 Google Cloud 结算账号。身份验证可独立使用。" : "点击电源启动本地代理  ·  仅代理手动配置的应用  ·  身份验证不读取云端密钥")
+            Text(tunnel.cached ? "离线缓存由钥匙串解锁 · 仅代理手动配置的应用" : "点击电源启动本地代理  ·  仅代理手动配置的应用  ·  身份验证不读取云端密钥")
                 .font(.caption).foregroundStyle(.secondary)
         }.padding(28).frame(width:668)
         .background(LinearGradient(colors:[Color(red:0.04,green:0.12,blue:0.19),Color(red:0.025,green:0.04,blue:0.09)],startPoint:.topLeading,endPoint:.bottomTrailing).ignoresSafeArea())
