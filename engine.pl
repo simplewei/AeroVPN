@@ -22,11 +22,27 @@ if ($mode eq 'identity') {
     print $ok ? "VERIFIED\n" : "FAILED\n";
     exit($ok ? 0 : 1);
 }
-if ($mode eq 'drive-auth') {
+if ($mode eq 'drive-auth' || $mode eq 'drive-refresh') {
     die "pipe\n" if -t STDOUT;
-    my $token=eval { GoogleSecret::exchange(GoogleSecret::config(),'openid https://www.googleapis.com/auth/drive.appdata') };
-    exit 1 unless $token;
-    print $token;
+    my $grant=eval {
+        my $c=GoogleSecret::config();
+        my $tokens;
+        if ($mode eq 'drive-refresh') {
+            my $refresh=<STDIN>;
+            chomp $refresh;
+            die "auth\n" unless $refresh;
+            $tokens=GoogleSecret::request('https://oauth2.googleapis.com/token',GoogleSecret::form(
+                grant_type=>'refresh_token',refresh_token=>$refresh,
+                client_id=>$c->{client_id},client_secret=>$c->{client_secret}));
+        } else {
+            $tokens=GoogleSecret::exchange($c,'openid https://www.googleapis.com/auth/drive.appdata');
+        }
+        die "auth\n" unless ($tokens->{access_token}//'')=~/\A[A-Za-z0-9._~+\/=-]+\z/;
+        die "auth\n" if exists $tokens->{scope} && $tokens->{scope}!~m{(?:^| )https://www.googleapis.com/auth/drive\.appdata(?: |$)};
+        encode_json({access=>$tokens->{access_token},refresh=>$tokens->{refresh_token}});
+    };
+    if (!$grant) {exit($@ eq "expired\n" ? 3 : $@ eq "network\n" ? 4 : 1)}
+    print $grant;
     exit;
 }
 my $iface=shift // 'en0';
