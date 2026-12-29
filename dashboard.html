@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>AeroVPN</title>
+<style>
+*{box-sizing:border-box}body{background:#070f1c;color:#f1f7ff;font:15px -apple-system,BlinkMacSystemFont,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;padding:18px}
+main{width:min(100%,480px);padding:32px;border-radius:32px;border:1px solid #ffffff19;background:radial-gradient(ellipse at 50% 20%,#163853,transparent 55%),#0e1a2d;text-align:center;box-shadow:0 32px 64px #0004}
+header,section,footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
+strong{font-size:22px;letter-spacing:-.8px}header span,small,p{color:#a8bed4;font-size:13px}
+header span{background:#20374d;border-radius:20px;padding:7px 12px}
+button{background:#20334a;color:inherit;border:0;font:inherit;font-weight:500;padding:12px 18px;border-radius:14px;cursor:pointer}
+button:hover{filter:brightness(1.22)}button:disabled{opacity:.45;cursor:default}
+#power{width:118px;height:118px;border-radius:50%;background:linear-gradient(145deg,#55d7ff,#285fea);box-shadow:0 0 0 9px #5acfff12,0 0 0 25px #5acfff0b,0 0 70px #009cff55;margin:62px auto 24px}
+.live #power{background:linear-gradient(145deg,#65f3cf,#00898d);box-shadow:0 0 0 9px #64ffea12,0 0 0 25px #64ffea09,0 0 60px #23f6c040}
+h1{font-size:26px;margin-bottom:0}p{margin:8px 0 28px}section{background:#ffffff08;border:1px solid #ffffff0d;border-radius:18px;padding:18px 0}section div{width:50%}section div+div{border-left:1px solid #ffffff20}b{display:block;font:600 21px -apple-system;margin-top:6px;font-variant-numeric:tabular-nums}
+article{margin:22px auto;font-size:14px}code{user-select:all;color:#78d7ff}footer{margin-bottom:20px}footer button{flex:1}#quit{background:none;color:#a5bad1;font-size:12px;padding-bottom:0}svg{vertical-align:middle}
+</style>
+<main>
+<header><strong>◢ &nbsp;AeroVPN</strong><span>主备自动切换</span></header>
+<button id="power" aria-label="连接或断开"><svg width="54" height="54" viewBox="0 0 48 48" fill="none" stroke="white" stroke-width="3.5" stroke-linecap="round"><path d="M24 4v18M13 10a18 18 0 1 0 22 0"/></svg></button>
+<h1 id="state" aria-live="polite">正在检查</h1><p id="ip">本地代理 · Wi-Fi en0</p>
+<section><div><small>HTTPS 首包</small><b id="time">—</b></div><div><small>下载速率</small><b id="speed">—</b></div></section>
+<article>HTTP / SOCKS5 &nbsp; <code>127.0.0.1:18789</code></article>
+<footer><button id="probe">检查出口</button><button id="download">测速 · 5 MB</button></footer>
+<small>仅代理手动设置的应用，关闭网页后仍运行</small><br>
+<button id="quit">断开并退出 AeroVPN</button>
+</main>
+<script nonce="TOKEN">
+const el=id=>document.getElementById(id)
+let active=false, busy=false
+async function send(action){
+ if(busy)return
+ busy=true
+ document.querySelectorAll('button').forEach(b=>b.disabled=true)
+ el('state').textContent=action==='speed'?'正在测速':'正在检查'
+ try{
+  const response=await fetch('/'+action,{method:'POST',headers:{'X-Aero':'TOKEN'}})
+  const r=await response.json()
+  active=!!r.running
+  document.body.classList.toggle('live',!!r.ip)
+  for(const k of ['time','speed'])el(k).textContent=r[k]||'—'
+  el('state').textContent=action==='quit'?'已退出':r.error?'启动失败':r.ip?'代理已连接':active?'出口验证失败':'尚未连接'
+  el('ip').textContent=r.error?'请检查 Hiddify 配置和端口占用':r.ip?'出口  '+r.ip:active?'可重试检查或点击电源断开':'本地代理 · Wi-Fi en0'
+  if(action==='quit')return
+  el('power').disabled=el('quit').disabled=false
+  el('probe').disabled=!active
+  el('download').disabled=!r.ip
+  busy=false
+ }catch{el('state').textContent='本地控制台不可用';el('ip').textContent='请重新打开 AeroVPN.command';document.body.classList.remove('live')}
+}
+el('power').onclick=()=>send(active?'stop':'start')
+el('probe').onclick=()=>send('probe')
+el('download').onclick=()=>send('speed')
+el('quit').onclick=()=>send('quit')
+send('status')
+setInterval(()=>{if(active&&!document.hidden)send('probe')},60000)
+</script></html>
