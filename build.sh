@@ -1,0 +1,21 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")"
+app=build/AeroVPN.app/Contents
+mkdir -p "$app/MacOS" "$app/Resources"
+swiftc -parse-as-library -swift-version 5 -O AeroVPN.swift -o "$app/MacOS/AeroVPN"
+cp engine.pl "$app/Resources/"
+cat > "$app/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>AeroVPN</string>
+<key>CFBundleIdentifier</key><string>dev.simplewei.AeroVPN</string>
+<key>CFBundleName</key><string>AeroVPN</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>0.1.0</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>LSMinimumSystemVersion</key><string>13.0</string>
+</dict></plist>
+PLIST
+codesign --force --sign - build/AeroVPN.app
+codesign --verify build/AeroVPN.app
