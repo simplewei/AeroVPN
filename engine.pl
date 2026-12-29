@@ -3,6 +3,7 @@ use strict;
 use FindBin;
 use lib $FindBin::Bin;
 use GoogleSecret;
+use Routes;
 use warnings;
 use JSON::PP;
 use File::Temp qw(tempdir);
@@ -48,6 +49,7 @@ if ($mode eq 'drive-auth' || $mode eq 'drive-refresh') {
 my $iface=shift // 'en0';
 die "interface\n" unless $iface =~ /^en\d+$/;
 die "core\n" unless -x $core;
+my $adaptive=(shift // '') eq 'adaptive';
 my $data;
 if ($mode eq 'cached') {
     my $json=<STDIN>;
@@ -91,6 +93,7 @@ my $cfg={log=>{disabled=>JSON::PP::true},
     inbounds=>[{type=>'mixed',listen=>'127.0.0.1',listen_port=>$port}],
     outbounds=>[{type=>'fallback',tag=>'auto',outbounds=>['route0','route1'],blacklist_timeout=>'1m0s'},@nodes],
     route=>{final=>'auto'}};
+my $selector=$adaptive ? Routes::setup($cfg) : undef;
 my $guard=IO::Socket::INET->new(LocalAddr=>'127.0.0.1',LocalPort=>$port,Listen=>1) or die "port\n";
 my $tmp=tempdir('aerovpn-XXXXXXXX',TMPDIR=>1,CLEANUP=>1);
 my $path="$tmp/client.json";
@@ -131,7 +134,11 @@ for (1..80) {
 }
 unlink $path or die "cleanup\n";
 die "timeout\n" unless $ready && alive();
-print "READY\n";
+if ($adaptive) {
+    my $result=Routes::sample($selector,1);
+    die "selector\n" if $result eq 'CONTROL_ERROR';
+    print "READY $result\n";
+} else {print "READY\n"}
 if ($mode =~ /^test/) {
     my @curl=('/usr/bin/curl','-q','--noproxy','','-fsS','--max-time','25','--proxy',"http://127.0.0.1:$port");
     open my $probe,'-|',@curl,'-w',"\nttfb=%{time_starttransfer}\n",'https://speed.cloudflare.com/cdn-cgi/trace' or die "curl\n";
@@ -143,4 +150,13 @@ if ($mode =~ /^test/) {
     exit;
 }
 my $watch=IO::Select->new(\*STDIN);
-while (alive()) {last if $watch->can_read(1)}
+my $next=Time::HiRes::time()+300;
+my $round=0;
+while (alive()) {
+    last if $watch->can_read(1);
+    if ($adaptive && Time::HiRes::time()>=$next) {
+        my $result=Routes::sample($selector,++$round%6==0);
+        print "ROUTE $result\n";
+        $next=Time::HiRes::time()+300;
+    }
+}
