@@ -1,6 +1,29 @@
 import SwiftUI
 import Security
 import CryptoKit
+import LocalAuthentication
+
+// Suppress both file-keychain ACL dialogs and LocalAuthentication UI.
+// Keep the legacy setting scoped to a synchronous Security call.
+enum KeyAccess {
+    static func perform<T>(_ quiet:Bool,_ body:() throws -> T) throws -> T {
+        if !quiet {return try body()}
+        var previous=DarwinBoolean(false)
+        guard SecKeychainGetUserInteractionAllowed(&previous)==errSecSuccess,
+              SecKeychainSetUserInteractionAllowed(false)==errSecSuccess else {throw VaultError.key}
+        defer {_ = SecKeychainSetUserInteractionAllowed(previous.boolValue)}
+        return try body()
+    }
+    static func read(_ query:[String:Any],quiet:Bool,item:inout CFTypeRef?) throws -> OSStatus {
+        var q=query
+        if quiet {
+            let context=LAContext()
+            context.interactionNotAllowed=true
+            q[kSecUseAuthenticationContext as String]=context
+        }
+        return try perform(quiet){SecItemCopyMatching(q as CFDictionary,&item)}
+    }
+}
 
 struct Grant: Codable {
     let access:String
@@ -13,11 +36,11 @@ enum Login {
          kSecAttrService as String:"dev.simplewei.AeroVPN.oauth",
          kSecAttrAccount as String:"drive",kSecAttrSynchronizable as String:false]
     }
-    static func stored() throws -> Data? {
+    static func stored(quiet:Bool) throws -> Data? {
         var q=query
         q[kSecReturnData as String]=true
         var result:CFTypeRef?
-        let status=SecItemCopyMatching(q as CFDictionary,&result)
+        let status=try KeyAccess.read(q,quiet:quiet,item:&result)
         if status==errSecItemNotFound {return nil}
         guard status==errSecSuccess,let data=result as? Data,!data.isEmpty else {throw VaultError.key}
         return data
@@ -36,12 +59,12 @@ enum Login {
         let result=SecItemDelete(query as CFDictionary)
         guard result==errSecSuccess || result==errSecItemNotFound else {throw VaultError.key}
     }
-    static func drive(interactive:Bool) throws -> Drive {
-        let saved=try stored()
+    static func drive(interactive:Bool,quiet:Bool) throws -> Drive {
+        let saved=try stored(quiet:quiet)
         if saved==nil && !interactive {throw VaultError.login}
         let bytes=try Vault.engine(saved==nil ? "drive-auth":"drive-refresh",input:saved)
         let grant=try JSONDecoder().decode(Grant.self,from:bytes)
-        if let token=grant.refresh,!token.isEmpty {try save(token)}
+        if let token=grant.refresh,!token.isEmpty {try KeyAccess.perform(quiet){try save(token)}}
         else if saved==nil {throw VaultError.login}
         return Drive(token:grant.access)
     }
@@ -73,7 +96,7 @@ enum Decision:Equatable {
         Task {automatic()}
     }
     func automatic() {
-        if signed && enabled && !busy {run(nil)}
+        if signed && enabled && !busy {run(nil,quiet:true)}
     }
     func logout() {
         guard !busy else {return}
@@ -90,29 +113,37 @@ enum Decision:Equatable {
         UserDefaults.standard.set(value,forKey:"automatic")
         if value {run(nil)} else {message="自动同步已暂停"}
     }
-    func run(_ upload:Bool?,code:String="") {
+    func run(_ upload:Bool?,code:String="",quiet:Bool=false) {
         guard !busy else {return}
         busy=true
         let interactive = !signed
         message=interactive ? "请在浏览器完成首次授权" : "正在同步…"
         Task {
             do {
-                let drive=try await Task.detached {try Login.drive(interactive:interactive)}.value
+                let drive=try await Task.detached {try Login.drive(interactive:interactive,quiet:quiet)}.value
                 signed=true
                 UserDefaults.standard.set(true,forKey:"signed")
                 if interactive && upload==nil {
                     enabled=true
                     UserDefaults.standard.set(true,forKey:"automatic")
                 }
-                let result=try await Task.detached {try await drive.sync(upload:upload,code:code)}.value
+                let result=try await Task.detached {try await drive.sync(upload:upload,code:code,quiet:quiet)}.value
                 message=result+" · "+Date.now.formatted(date:.omitted,time:.shortened)
             } catch VaultError.expired {
                 busy=false
-                logout()
+                if quiet {
+                    setAuto(false)
+                    try? KeyAccess.perform(true){try Login.forget()}
+                    signed=false
+                    for k in ["signed","sourceHash","cloudHash"] {UserDefaults.standard.removeObject(forKey:k)}
+                } else {logout()}
                 message="授权已过期，请重新登录"
             } catch let e as VaultError {
                 if e == .login && !interactive {signed=false;UserDefaults.standard.set(false,forKey:"signed")}
-                message=e.rawValue
+                if e == .key {
+                    setAuto(false)
+                    message="钥匙串需要确认，同步已暂停。可手动同步"
+                } else {message=e.rawValue}
             } catch {message="同步未完成，请检查网络或存储权限"}
             busy=false
         }
