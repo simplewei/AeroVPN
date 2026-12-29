@@ -1,5 +1,8 @@
 #!/usr/bin/perl
 use strict;
+use FindBin;
+use lib $FindBin::Bin;
+use GoogleSecret;
 use warnings;
 use JSON::PP;
 use File::Temp qw(tempdir);
@@ -37,6 +40,15 @@ for my $tag (@{$group->{outbounds}}) {
         uuid=>$n->{uuid},bind_interface=>$iface,
         tls=>{enabled=>JSON::PP::true,server_name=>$n->{tls}{server_name}},
         transport=>{type=>'ws',path=>$ws->{path},headers=>{Host=>$ws->{headers}{Host}//$n->{tls}{server_name}}}};
+}
+if ($mode eq 'google') {
+    my $value=eval {GoogleSecret::secret(shift @ARGV // 'latest')};
+    if (!$value) {
+        my ($reason)=$@=~/\A(setup|auth|network|denied|permission|missing|version|format|timeout)\n/;
+        print (($reason // 'auth')."\n");
+        exit 1;
+    }
+    $_->{uuid}=$value for @nodes;
 }
 if ($mode eq 'test-backup') {
     $nodes[0]{server}='127.0.0.1';
