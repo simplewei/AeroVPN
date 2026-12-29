@@ -1,12 +1,12 @@
 # AeroVPN
 
-macOS 个人版 · 0.4 开发预览 · [MIT](LICENSE)
+macOS 个人版 · 0.5 开发预览 · [MIT](LICENSE)
 
 在本机复用 Hiddify Core，运行独立的 HTTP / SOCKS5 代理。仅支持按应用使用，暂未实现系统 VPN、TUN、自动设置系统代理或分流。
 
 ## 原生版与 Google Drive
 
-安装 Apple Command Line Tools 后运行 `bash build.sh`，打开 `build/AeroVPN.app`。点击「加密同步」可备份本机主备节点或从 Drive 恢复到离线缓存。请先阅读 [配置与恢复码指南](GOOGLE.md)。原生版提供独立的 Google 身份验证。网页控制台仅使用本机节点。
+安装 Apple Command Line Tools 后运行 `bash build.sh`，打开 `build/AeroVPN.app`。点击「Google 登录与同步」可备份本机主备节点或从 Drive 恢复到离线缓存。请先阅读 [配置与恢复码指南](GOOGLE.md)。首次离线授权后，原生版可用本机钥匙串保持登录，在运行期间每 5 分钟检查一次变化。网页控制台仅使用本机节点。
 
 ## 运行
 
@@ -37,7 +37,7 @@ perl engine.pl test
 perl engine.pl test-backup
 ```
 
-SwiftUI 窗口与菜单栏版需要 Apple Command Line Tools。原生版提供点阵地球、连接状态和最近 20 次成功采样的趋势图。安装完成后执行 `bash build.sh`，再打开 `build/AeroVPN.app`。仅供本机临时签名使用，未公证。
+SwiftUI 窗口与菜单栏版需要 Apple Command Line Tools。原生版提供动态纸飞机、连接状态和最近 20 次成功采样的趋势图。安装完成后执行 `bash build.sh`，再打开 `build/AeroVPN.app`。仅供本机临时签名使用，未公证。
 
 
-本地测试可运行 `perl google.t`，以及 `swiftc -target "$(uname -m)-apple-macosx13.0" -parse-as-library Drive.swift VaultTests.swift -o /tmp/aero-tests && /tmp/aero-tests`。
+本地测试可运行 `perl google.t`，以及 `swiftc -target "$(uname -m)-apple-macosx13.0" -parse-as-library Drive.swift Sync.swift VaultTests.swift -o /tmp/aero-tests && /tmp/aero-tests`。
