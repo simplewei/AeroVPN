@@ -17,6 +17,11 @@ my $core='/Applications/Hiddify.app/Contents/Helpers/Hiddify Core.app/Contents/M
 my $dir="$ENV{HOME}/Library/Application Support/apple.hiddify.com/configs";
 my $port=18789;
 my $mode=shift // 'serve';
+if ($mode eq 'identity') {
+    my $ok=eval { GoogleSecret::identity() };
+    print $ok ? "VERIFIED\n" : "FAILED\n";
+    exit($ok ? 0 : 1);
+}
 my $iface=shift // 'en0';
 die "interface\n" unless $iface =~ /^en\d+$/;
 die "core\n" unless -x $core;
