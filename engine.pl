@@ -94,7 +94,14 @@ my $cfg={log=>{disabled=>JSON::PP::true},
     outbounds=>[{type=>'fallback',tag=>'auto',outbounds=>['route0','route1'],blacklist_timeout=>'1m0s'},@nodes],
     route=>{final=>'auto'}};
 my $selector=$adaptive ? Routes::setup($cfg) : undef;
-my $guard=IO::Socket::INET->new(LocalAddr=>'127.0.0.1',LocalPort=>$port,Listen=>1) or die "port\n";
+# TIME_WAIT is normal on rapid reconnect. Do not share a live listener.
+my $guard;
+for (1..20) {
+    $guard=IO::Socket::INET->new(LocalAddr=>'127.0.0.1',LocalPort=>$port,ReuseAddr=>1,Listen=>1);
+    last if $guard;
+    sleep .1;
+}
+die "port\n" unless $guard;
 my $tmp=tempdir('aerovpn-XXXXXXXX',TMPDIR=>1,CLEANUP=>1);
 my $path="$tmp/client.json";
 open my $out,'>',$path or die "temp\n";
