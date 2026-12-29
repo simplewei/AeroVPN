@@ -37,6 +37,8 @@ func measure(download: Bool) -> Reading? {
 
 @MainActor
 final class Tunnel: ObservableObject {
+    @Published var google = false
+    @Published var version = "latest"
     @Published var status = "尚未连接"
     @Published var reading = Reading()
     @Published var running = false
@@ -68,7 +70,7 @@ final class Tunnel: ObservableObject {
             return
         }
         p.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
-        p.arguments = [path, "serve", "en0"]
+        p.arguments = [path, google ? "google" : "serve", "en0", version]
         p.standardInput = control
         p.standardOutput = output
         p.standardError = output
@@ -78,7 +80,7 @@ final class Tunnel: ObservableObject {
         engine = p
         running = true
         busy = true
-        status = "正在启动"
+        status = google ? "等待 Google 授权" : "正在启动"
         monitor = Task {
             let reply = await Task.detached {
                 String(decoding: output.fileHandleForReading.availableData, as: UTF8.self)
@@ -87,6 +89,11 @@ final class Tunnel: ObservableObject {
             guard reply.hasPrefix("READY") else {
                 stop()
                 switch reply.split(separator: "\n").first {
+                case "setup": status = "请先配置 Google 登录"
+                case "auth", "denied": status = "授权失败或已取消"
+                case "network", "timeout": status = "网络错误或授权超时"
+                case "permission": status = "请检查 API 和 IAM 权限"
+                case "missing", "format", "version": status = "请检查密钥格式和版本"
                 case "port": status = "本地端口已占用"
                 case "core": status = "请安装 Hiddify"
                 case "profile", "fallback", "node": status = "请检查主备配置"
@@ -142,6 +149,18 @@ struct Dashboard: View {
                 Spacer()
                 Label("主备自动切换", systemImage: "arrow.triangle.branch")
                     .font(.callout).foregroundStyle(.secondary)
+            }
+            HStack {
+                Picker("凭据来源", selection: $tunnel.google) {
+                    Text("本机").tag(false)
+                    Text("Google 登录").tag(true)
+                }.pickerStyle(.segmented)
+                if tunnel.google {
+                    TextField("版本", text: $tunnel.version).frame(width: 66)
+                }
+            }.disabled(tunnel.running)
+            if tunnel.google {
+                Link("配置 Secret Manager 与桌面 OAuth ↗", destination: URL(string: "https://github.com/simplewei/AeroVPN/blob/main/GOOGLE.md")!)
             }
             Button(action: tunnel.toggle) {
                 ZStack {
