@@ -1,10 +1,12 @@
 # AeroVPN
 
-macOS 个人版 · 0.2 开发预览 · [MIT](LICENSE)
+macOS 个人版 · 0.3 开发预览 · [MIT](LICENSE)
 
 在本机复用 Hiddify Core，运行独立的 HTTP / SOCKS5 代理。仅支持按应用使用，暂未实现系统 VPN、TUN、自动设置系统代理或分流。
 
 ## Google 登录（可选）
+
+原生版「验证 Google 身份」独立请求 OpenID，使用 Google UserInfo 核验身份，退出进程后不保留验证状态。此操作不读取云端凭据，不需要为 Secret Manager 绑定结算账号，也不会限制本机模式。选择 Secret Manager 读取云端密钥则需要为项目启用结算并另行授权。
 
 在连接前选择本机或 Google 登录。后者通过 Secret Manager 读取主备共用的 UUID，可选择指定版本。按 [配置指南](GOOGLE.md) 准备自己的桌面 OAuth 客户端和项目。请勿在 issue、提交或截图中包含凭据。当前只支持读取，版本管理通过 Google 控制台完成。
 
@@ -37,4 +39,4 @@ perl engine.pl test
 perl engine.pl test-backup
 ```
 
-SwiftUI 窗口与菜单栏版需要 Apple Command Line Tools，尚待编译验收。安装完成后执行 `bash build.sh`，再打开 `build/AeroVPN.app`。仅供本机临时签名使用，未公证。
+SwiftUI 窗口与菜单栏版需要 Apple Command Line Tools。原生版提供点阵地球、连接状态和最近 20 次成功采样的趋势图。安装完成后执行 `bash build.sh`，再打开 `build/AeroVPN.app`。仅供本机临时签名使用，未公证。
