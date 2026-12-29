@@ -3,6 +3,7 @@ import CryptoKit
 import Security
 
 enum VaultError: String, LocalizedError {
+    case expired = "请重新登录 Google"
     case login = "请检查 Google 授权或桌面客户端配置"
     case permission = "请启用 Drive API 并允许应用专用存储"
     case key = "钥匙串不可用，或本机没有匹配的恢复码"
@@ -10,7 +11,7 @@ enum VaultError: String, LocalizedError {
     case empty = "该账号还没有 AeroVPN 备份"
     case network = "Drive 请求失败，请检查网络后重试"
     case source = "未找到受支持的 Hiddify 主备配置"
-    case conflict = "已有不同恢复码的备份，请先恢复"
+    case conflict = "同步冲突，请选择备份或恢复"
     case verify = "上传后回读校验失败，未替换本机缓存"
     var errorDescription: String? {rawValue}
 }
@@ -85,7 +86,7 @@ enum Vault {
         try box.write(to:file,options:.atomic)
         try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:file.path)
     }
-    static func engine(_ action:String) throws -> Data {
+    static func engine(_ action:String,input:Data?=nil) throws -> Data {
         guard let path=Bundle.main.path(forResource:"engine",ofType:"pl") else {throw VaultError.source}
         let p=Process(),out=Pipe(),control=Pipe()
         p.executableURL=URL(fileURLWithPath:"/usr/bin/perl")
@@ -95,10 +96,13 @@ enum Vault {
         p.standardError=FileHandle.nullDevice
         p.environment=["HOME":NSHomeDirectory(),"PATH":"/usr/bin:/bin:/usr/sbin:/sbin"]
         try p.run()
+        if let input { try control.fileHandleForWriting.write(contentsOf:input+Data([10])) }
         let data=out.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         guard p.terminationStatus==0,!data.isEmpty else {
-            throw action=="drive-auth" ? VaultError.login : VaultError.source
+            if p.terminationStatus==3 {throw VaultError.expired}
+            if p.terminationStatus==4 {throw VaultError.network}
+            throw action=="export-profile" ? VaultError.source : VaultError.login
         }
         return data
     }
@@ -151,52 +155,79 @@ struct Drive {
         return try JSONDecoder().decode(Entry.self,from:result).id
     }
 
-    static func sync(upload:Bool,code:String) async throws -> String {
-        let source=upload ? try Vault.engine("export-profile") : nil
-        let drive=Drive(token:String(decoding:try Vault.engine("drive-auth"),as:UTF8.self))
+    func sync(upload:Bool?,code:String) async throws -> String {
+        let drive=self
+        let source=try? Vault.engine("export-profile")
+        if upload==true && source==nil {throw VaultError.source}
         var remote:Data?
-        if let id=try await drive.latest() {remote=try await drive.download(id)}
+        let remoteID=try await drive.latest()
+        if let id=remoteID {remote=try await drive.download(id)}
+        if upload==nil && remote==nil {throw VaultError.empty}
         let key:Data
         if !code.isEmpty {
             guard let raw=Data(base64Encoded:code),raw.count==32 else {throw VaultError.invalid}
             key=raw
         } else if let remote {
             key=try Vault.lookup(remote)
-        } else if upload {
+        } else if upload==true {
             if FileManager.default.fileExists(atPath:Vault.file.path) {
                 key=try Vault.lookup(Data(contentsOf:Vault.file))
             } else {key=Vault.generate()}
         } else {throw VaultError.empty}
-        if let remote { _=try Vault.decrypt(remote,key) }
-        if let source {
-            let box=try Vault.encrypt(source,key)
-            let clear=try Vault.decrypt(box,key)
-            if let remote,try Vault.decrypt(remote,key)==clear {
+        let defaults=UserDefaults.standard
+        func hash(_ bytes:Data) -> String {Vault.identifier(bytes)}
+        let cloud=try remote.map {try Vault.decrypt($0,key)}
+        let box=try source.map {try Vault.encrypt($0,key)}
+        let clear=try box.map {try Vault.decrypt($0,key)}
+        let decision=Decision.choose(source:clear.map(hash),cloud:cloud.map(hash),
+            oldSource:defaults.string(forKey:"sourceHash"),oldCloud:defaults.string(forKey:"cloudHash"))
+        func mark(_ data:Data) {
+            defaults.set(clear.map(hash),forKey:"sourceHash")
+            defaults.set(hash(data),forKey:"cloudHash")
+        }
+        if upload==nil && decision == .conflict {throw VaultError.conflict}
+        if upload==true || (upload==nil && decision == .push) {
+            guard let box,let clear else {throw VaultError.source}
+            if let remote,cloud==clear {
                 try Vault.save(remote,key)
-                return "配置一致，已更新本机缓存"
+                mark(clear)
+                return "配置一致"
             }
             try Vault.remember(key)
+            guard try await drive.latest()==remoteID else {throw VaultError.conflict}
             let id=try await drive.upload(box)
             let readback=try await drive.download(id)
             guard readback==box,try Vault.decrypt(readback,key)==clear else {throw VaultError.verify}
             try Vault.save(readback,key)
+            mark(clear)
             return "已上传，回读与解密校验通过"
         }
-        guard let remote else {throw VaultError.empty}
+        guard let remote,let cloud else {throw VaultError.empty}
+        if upload==nil && (try? Vault.cached())==cloud {
+            mark(cloud)
+            return "已同步"
+        }
         try Vault.save(remote,key)
-        return "已恢复，可选择离线缓存连接"
+        mark(cloud)
+        return "已恢复到离线缓存"
     }
 }
 
 struct SyncPanel:View {
     @Environment(\.dismiss) var dismiss
     @State private var code=""
-    @State private var message="首次备份将自动生成恢复码"
-    @State private var busy=false
+    @ObservedObject var sync:SyncModel
+    var busy:Bool {sync.busy}
     @State private var recovery=""
     var body:some View {
         VStack(alignment:.leading,spacing:16) {
-            Label("Google Drive 加密同步",systemImage:"lock.icloud.fill").font(.title2.bold()).foregroundStyle(.cyan)
+            Label("Google Drive 加密同步",systemImage:"lock.icloud.fill").font(.title2.bold()).foregroundStyle(Color(red:0,green:0.42,blue:0.34))
+            HStack {
+                Toggle("自动同步",isOn:Binding(get:{sync.enabled},set:{sync.setAuto($0)})).toggleStyle(.switch).disabled(!sync.signed)
+                Spacer()
+                Button(sync.signed ? "立即同步" : "Google 登录并同步") {sync.run(nil)}
+                if sync.signed {Button("退出登录"){sync.logout()}}
+            }.disabled(busy)
             Text("备份本机 Hiddify 主备节点及凭据。仅上传 AES-256-GCM 密文，恢复时只更新 AeroVPN 缓存。").fixedSize(horizontal:false,vertical:true)
             SecureField("新设备请粘贴恢复码，本机留空",text:$code)
             HStack {
@@ -205,7 +236,7 @@ struct SyncPanel:View {
                 Button(recovery.isEmpty ? "查看恢复码" : "隐藏恢复码") {
                     if !recovery.isEmpty {recovery="";return}
                     do {recovery=try Vault.lookup(Data(contentsOf:Vault.file)).base64EncodedString()}
-                    catch {message="请先在原设备完成备份"}
+                    catch {sync.message="请先在原设备完成备份"}
                 }
             }.disabled(busy)
             if !recovery.isEmpty {
@@ -214,23 +245,15 @@ struct SyncPanel:View {
             Text("请把恢复码另存到密码管理器。丢失恢复码和本机钥匙串后无法解密。不要将恢复码发给他人。").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             HStack {
                 if busy {ProgressView().controlSize(.small)}
-                Text(message).font(.callout)
+                Text(sync.message).font(.callout)
                 Spacer()
                 Button("完成"){dismiss()}.disabled(busy)
             }
         }.padding(24).frame(width:470).interactiveDismissDisabled(busy)
     }
     func run(_ upload:Bool) {
-        busy=true
         recovery=""
-        let input=code.trimmingCharacters(in:.whitespacesAndNewlines)
+        sync.run(upload,code:code.trimmingCharacters(in:.whitespacesAndNewlines))
         code=""
-        message="请在浏览器完成 Google 授权"
-        Task {
-            do {message=try await Task.detached {try await Drive.sync(upload:upload,code:input)}.value}
-            catch let error as VaultError {message=error.rawValue}
-            catch {message="同步失败，请检查网络和本机存储"}
-            busy=false
-        }
     }
 }
