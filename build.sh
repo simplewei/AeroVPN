@@ -4,7 +4,8 @@ cd "$(dirname "$0")"
 app=build/AeroVPN.app/Contents
 mkdir -p "$app/MacOS" "$app/Resources"
 swiftc -target "$(uname -m)-apple-macosx13.0" -parse-as-library -swift-version 5 -O AeroVPN.swift Drive.swift Sync.swift -o "$app/MacOS/AeroVPN"
-cp engine.pl GoogleSecret.pm "$app/Resources/"
+cp engine.pl GoogleSecret.pm Routes.pm TUN.command "$app/Resources/"
+chmod +x "$app/Resources/TUN.command"
 cat > "$app/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
@@ -12,7 +13,7 @@ cat > "$app/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>dev.simplewei.AeroVPN</string>
 <key>CFBundleName</key><string>AeroVPN</string>
 <key>CFBundleVersion</key><string>1</string>
-<key>CFBundleShortVersionString</key><string>0.5.1</string>
+<key>CFBundleShortVersionString</key><string>0.6.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 </dict></plist>
