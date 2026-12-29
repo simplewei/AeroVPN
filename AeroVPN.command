@@ -27,13 +27,13 @@ END {stop()}
 $SIG{INT}=$SIG{TERM}=$SIG{HUP}=sub {exit};
 $SIG{PIPE}='IGNORE';
 sub command {
-    my ($verb)=@_;
+    my ($verb,$version)=@_;
     if ($pid && waitpid($pid,WNOHANG)!=0) { $pid=0; stop() }
     if ($verb eq 'stop' || $verb eq 'quit') {stop()}
-    if ($verb eq 'start' && !$pid) {
-        $pid=open2($reader,$writer,'/usr/bin/perl',"$FindBin::Bin/engine.pl",'serve','en0');
+    if (($verb eq 'start' || $verb eq 'google') && !$pid) {
+        $pid=open2($reader,$writer,'/usr/bin/perl',"$FindBin::Bin/engine.pl",($verb eq 'google'?'google':'serve'),'en0',$version);
         my $line=<$reader> // '';
-        if ($line ne "READY\n") {stop(); return {error=>'startup'}}
+        if ($line ne "READY\n") {stop(); chomp $line; return {error=>$line=~/\A(setup|auth|network|denied|permission|missing|version|format|timeout)\z/?$line:'startup'}}
         $verb='probe';
     }
     if ($pid && ($verb eq 'probe' || $verb eq 'speed')) {
@@ -75,10 +75,12 @@ while (my $s=$web->accept) {
         if ($req=~m{^GET / HTTP/1\.[01]\r\n}) {
             ($code,$mime,$body)=('200 OK','text/html',$html);
         } elsif ($req=~/\r\nOrigin: http:\/\/\Q$host\E\r\n/i && $req=~/\r\nX-Aero: \Q$key\E\r\n/i &&
-                 $req=~m{^POST /(start|stop|probe|speed|status|quit) HTTP/1\.[01]\r\n}) {
+                 $req=~m{^POST /(start|google|stop|probe|speed|status|quit) HTTP/1\.[01]\r\n}) {
             my $verb=$1;
+            my ($version)=$req=~/\r\nX-Version: ([a-z0-9]+)\r\n/i;
+            $version //= 'latest';
             $quit=$verb eq 'quit';
-            ($code,$mime,$body)=('200 OK','application/json',encode_json(command($verb)));
+            ($code,$mime,$body)=('200 OK','application/json',encode_json(command($verb,$version)));
         }
     }
     print $s "HTTP/1.1 $code\r\nContent-Type: $mime; charset=utf-8\r\nContent-Security-Policy: default-src 'none'; script-src 'nonce-$key'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: ".length($body)."\r\n\r\n$body";
