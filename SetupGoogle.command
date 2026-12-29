@@ -1,0 +1,30 @@
+#!/usr/bin/perl
+use strict;
+use warnings;
+use JSON::PP;
+use File::Temp qw(tempfile);
+use FindBin;
+use lib $FindBin::Bin;
+use GoogleSecret;
+use Text::ParseWords qw(shellwords);
+umask 0077;
+print "将 Google 桌面 OAuth JSON 拖到此处，按回车。请勿粘贴内容。\n";
+my $line=<STDIN> // exit;
+chomp $line;
+my ($src)= -f $line ? ($line) : shellwords($line);
+die "文件无效\n" unless $src && -f $src && -s $src < 65536;
+my $dir="$ENV{HOME}/Library/Application Support/AeroVPN";
+mkdir $dir,0700 unless -d $dir;
+die "目录无效\n" unless -d $dir && !-l $dir && -o $dir;
+my $target="$dir/google.json";
+die "已有配置，若要替换请先移走 $target\n" if -e $target || -l $target;
+open my $in,'<',$src or die "读取失败\n";
+my $input=do {local $/; <$in>};
+my $conf=eval {decode_json($input)->{installed}};
+die "请选择桌面应用的客户端文件\n" unless ref($conf) eq 'HASH';
+my ($fh,$tmp)=tempfile(DIR=>$dir,UNLINK=>1);
+print $fh encode_json({installed=>{map {$_=>$conf->{$_}} qw(client_id client_secret project_id)}});
+close $fh or die "写入失败\n";
+link $tmp,$target or die "保存失败\n";
+unless (eval {GoogleSecret::config()}) {unlink $target; die "客户端格式错误\n"}
+print "已保存到 $target 。请在 AeroVPN 选择 Google 登录。\n";
