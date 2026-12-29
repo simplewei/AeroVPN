@@ -1,6 +1,11 @@
 import Foundation
 @main struct Tests {
     static func main() throws {
+        precondition(Decision.choose(source:"a",cloud:"a",oldSource:nil,oldCloud:nil) == .unchanged)
+        precondition(Decision.choose(source:"b",cloud:"a",oldSource:"a",oldCloud:"a") == .push)
+        precondition(Decision.choose(source:"a",cloud:"b",oldSource:"a",oldCloud:"a") == .pull)
+        precondition(Decision.choose(source:"c",cloud:"b",oldSource:"a",oldCloud:"a") == .conflict)
+        precondition(Decision.choose(source:"c",cloud:nil,oldSource:nil,oldCloud:nil) == .conflict)
         let id=UUID().uuidString
         let node:[String:Any]=["type":"vless","uuid":id,"tls":["enabled":true]]
         let input=try JSONSerialization.data(withJSONObject:["outbounds":[["type":"fallback"],node,node]],options:.sortedKeys)
