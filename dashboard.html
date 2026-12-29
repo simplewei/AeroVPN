@@ -12,41 +12,56 @@ button:hover{filter:brightness(1.22)}button:disabled{opacity:.45;cursor:default}
 .live #power{background:linear-gradient(145deg,#65f3cf,#00898d);box-shadow:0 0 0 9px #64ffea12,0 0 0 25px #64ffea09,0 0 60px #23f6c040}
 h1{font-size:26px;margin-bottom:0}p{margin:8px 0 28px}section{background:#ffffff08;border:1px solid #ffffff0d;border-radius:18px;padding:18px 0}section div{width:50%}section div+div{border-left:1px solid #ffffff20}b{display:block;font:600 21px -apple-system;margin-top:6px;font-variant-numeric:tabular-nums}
 article{margin:22px auto;font-size:14px}code{user-select:all;color:#78d7ff}footer{margin-bottom:20px}footer button{flex:1}#quit{background:none;color:#a5bad1;font-size:12px;padding-bottom:0}svg{vertical-align:middle}
+details{text-align:left;font-size:13px;line-height:1.65;padding:12px 0 16px;color:#b8cce3}summary{cursor:pointer;color:#87d9ff}a{color:#7bddff}ol{padding-left:20px}li{margin:8px 0}details code{overflow-wrap:anywhere}select,input{font:inherit;color:white;background:#162a44;border:1px solid #33506d;border-radius:8px;padding:7px}input{width:85px}#source{display:flex;align-items:center;gap:8px;justify-content:center;font-size:13px}#power{margin-top:44px}
 </style>
 <main>
 <header><strong>◢ &nbsp;AeroVPN</strong><span>主备自动切换</span></header>
+<div id="source" style="margin-top:22px"><select id="mode" aria-label="凭据来源"><option value="start">本机 Hiddify</option><option value="google">Google 登录 · 云端凭据</option></select><label id="versionBox" hidden>版本 <input id="version" value="latest" maxlength="18"></label></div>
 <button id="power" aria-label="连接或断开"><svg width="54" height="54" viewBox="0 0 48 48" fill="none" stroke="white" stroke-width="3.5" stroke-linecap="round"><path d="M24 4v18M13 10a18 18 0 1 0 22 0"/></svg></button>
 <h1 id="state" aria-live="polite">正在检查</h1><p id="ip">本地代理 · Wi-Fi en0</p>
 <section><div><small>HTTPS 首包</small><b id="time">—</b></div><div><small>下载速率</small><b id="speed">—</b></div></section>
 <article>HTTP / SOCKS5 &nbsp; <code>127.0.0.1:18789</code></article>
 <footer><button id="probe">检查出口</button><button id="download">测速 · 5 MB</button></footer>
+<details id="setup"><summary>设置 Google Cloud Secret Manager</summary>
+<ol><li>在自己的 <a target="_blank" rel="noreferrer" href="https://console.cloud.google.com/">Google Cloud 项目</a> 中启用 Secret Manager API。先确认计费要求。</li>
+<li>配置 <a target="_blank" rel="noreferrer" href="https://console.cloud.google.com/auth/clients">Google Auth Platform</a> 和测试用户，创建「桌面应用」客户端。将下载的 JSON 保存在本机，勿上传仓库。</li>
+<li>双击项目中的 <code>SetupGoogle.command</code>，把下载的文件拖入终端后回车。</li>
+<li>在同一项目的 <a target="_blank" rel="noreferrer" href="https://console.cloud.google.com/security/secret-manager">Secret Manager</a> 创建 <code>aerovpn-vless</code>，值为主备共用的 UUID 纯文本。只给专用登录账号该密钥的 Secret Accessor 角色。</li>
+<li>选择 Google 登录并点击电源。Google 请求 cloud-platform 范围，实际权限取决于该账号的所有 IAM 授权。建议避免使用管理员账号。可指定数字版本，latest 在下次连接读取最新版本。</li></ol>
+本机配置必须可信，云端凭据会用于其中的两个节点。每次连接重新授权，120 秒内完成。断开无需撤销授权，可在 <a target="_blank" rel="noreferrer" href="https://myaccount.google.com/connections">Google 账号</a> 管理应用访问。</details>
 <small>仅代理手动设置的应用，关闭网页后仍运行</small><br>
 <button id="quit">断开并退出 AeroVPN</button>
 </main>
 <script nonce="TOKEN">
 const el=id=>document.getElementById(id)
 let active=false, busy=false
+const problems={setup:'请先完成下方 Google 设置',auth:'Google 授权失败',network:'Google 服务暂不可达',denied:'登录已取消',permission:'检查 API 和 IAM 权限',missing:'找不到密钥或版本',version:'版本需为 latest 或正整数',format:'密钥应为 UUID 纯文本',timeout:'登录已超时',startup:'请检查 Hiddify 配置和端口占用'}
+el('mode').onchange=()=>{el('versionBox').hidden=el('mode').value!=='google'}
 async function send(action){
  if(busy)return
+ if(action==='google'&&!/^(latest|[1-9][0-9]{0,17})$/.test(el('version').value)){el('ip').textContent=problems.version;return}
  busy=true
+ el('mode').disabled=el('version').disabled=true
  document.querySelectorAll('button').forEach(b=>b.disabled=true)
- el('state').textContent=action==='speed'?'正在测速':'正在检查'
+ el('state').textContent=action==='google'?'等待 Google 登录':action==='speed'?'正在测速':'正在检查'
  try{
-  const response=await fetch('/'+action,{method:'POST',headers:{'X-Aero':'TOKEN'}})
+  const response=await fetch('/'+action,{method:'POST',headers:{'X-Aero':'TOKEN','X-Version':action==='google'?el('version').value:'latest'}})
   const r=await response.json()
   active=!!r.running
   document.body.classList.toggle('live',!!r.ip)
   for(const k of ['time','speed'])el(k).textContent=r[k]||'—'
   el('state').textContent=action==='quit'?'已退出':r.error?'启动失败':r.ip?'代理已连接':active?'出口验证失败':'尚未连接'
-  el('ip').textContent=r.error?'请检查 Hiddify 配置和端口占用':r.ip?'出口  '+r.ip:active?'可重试检查或点击电源断开':'本地代理 · Wi-Fi en0'
+  el('ip').textContent=r.error?problems[r.error]:r.ip?'出口  '+r.ip:active?'可重试检查或点击电源断开':'本地代理 · Wi-Fi en0'
   if(action==='quit')return
   el('power').disabled=el('quit').disabled=false
   el('probe').disabled=!active
   el('download').disabled=!r.ip
+  if(r.error&&action==='google')el('setup').open=true
+  el('mode').disabled=el('version').disabled=active
   busy=false
  }catch{el('state').textContent='本地控制台不可用';el('ip').textContent='请重新打开 AeroVPN.command';document.body.classList.remove('live')}
 }
-el('power').onclick=()=>send(active?'stop':'start')
+el('power').onclick=()=>send(active?'stop':el('mode').value)
 el('probe').onclick=()=>send('probe')
 el('download').onclick=()=>send('speed')
 el('quit').onclick=()=>send('quit')
