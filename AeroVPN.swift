@@ -9,12 +9,28 @@ struct Reading {
     var speed = "—"
 }
 
-func measure(download: Bool) -> Reading? {
+func aeroInterface() -> Bool {
+    var list:UnsafeMutablePointer<ifaddrs>?
+    guard getifaddrs(&list)==0,let first=list else {return false}
+    defer {freeifaddrs(first)}
+    var cursor:UnsafeMutablePointer<ifaddrs>?=first
+    while let ptr=cursor {
+        let entry=ptr.pointee
+        cursor=entry.ifa_next
+        guard let addr=entry.ifa_addr,addr.pointee.sa_family==AF_INET,
+              String(cString:entry.ifa_name).hasPrefix("utun") else {continue}
+        var host=[CChar](repeating:0,count:Int(NI_MAXHOST))
+        if getnameinfo(addr,socklen_t(addr.pointee.sa_len),&host,socklen_t(host.count),nil,0,NI_NUMERICHOST)==0,
+           String(cString:host)=="172.29.252.1" {return true}
+    }
+    return false
+}
+
+func measure(download: Bool,global:Bool=false) -> Reading? {
     let curl = Process()
     let pipe = Pipe()
     curl.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
-    curl.arguments = ["-q", "--noproxy", "", "-fsS", "--max-time", "25",
-                      "--proxy", "http://" + endpoint] + (download
+    curl.arguments = ["-q","-fsS","--max-time","25"] + (global ? ["--noproxy","*"] : ["--noproxy","","--proxy","http://"+endpoint]) + (download
         ? ["-o", "/dev/null", "-w", "%{size_download} %{speed_download}", "https://speed.cloudflare.com/__down?bytes=5000000"]
         : ["-w", "\nttfb=%{time_starttransfer}\n", "https://speed.cloudflare.com/cdn-cgi/trace"])
     curl.standardOutput = pipe
@@ -39,6 +55,21 @@ func measure(download: Bool) -> Reading? {
 final class Tunnel: ObservableObject {
     @Published var delays = [Double]()
     @Published var rates = [Double]()
+    @Published var smart=true
+    @Published var global=false
+    @Published var routeInfo=""
+    private var updates:Task<Void,Never>?
+    func applyRoute(_ line:String) {
+        let fields=line.split(whereSeparator:{$0.isWhitespace})
+        guard fields.count==4 else {return}
+        let preferred=fields[1]=="0" ? "主线" : "备线"
+        routeInfo="优先"+preferred+"  ·  主 / 备首包 "+fields[2]+" / "+fields[3]+" ms"
+    }
+    func startTUN() {
+        guard running,verified,!global,
+              let url=Bundle.main.url(forResource:"TUN",withExtension:"command") else {return}
+        if !NSWorkspace.shared.open(url) {status="请打开 TUN.command"}
+    }
     @Published var cached = false
     @Published var status = "尚未连接"
     @Published var reading = Reading()
@@ -51,6 +82,9 @@ final class Tunnel: ObservableObject {
     private var monitor: Task<Void, Never>?
 
     func stop() {
+        updates?.cancel()
+        global=false
+        routeInfo=""
         monitor?.cancel()
         engine = nil
         try? input?.fileHandleForWriting.close()
@@ -71,7 +105,7 @@ final class Tunnel: ObservableObject {
             return
         }
         p.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
-        p.arguments = [path, cached ? "cached" : "serve", "en0"]
+        p.arguments = [path, cached ? "cached" : "serve", "en0", smart ? "adaptive":"fixed"]
         p.standardInput = control
         p.standardOutput = output
         p.standardError = output
@@ -91,7 +125,7 @@ final class Tunnel: ObservableObject {
         delays = []; rates = []
         running = true
         busy = true
-        status = "正在启动"
+        status = smart ? "正在优选线路" : "正在启动"
         monitor = Task {
             let reply = await Task.detached {
                 String(decoding: output.fileHandleForReading.availableData, as: UTF8.self)
@@ -112,10 +146,24 @@ final class Tunnel: ObservableObject {
                 }
                 return
             }
+            applyRoute(reply)
+            updates=Task {
+                while engine === p {
+                    let update=await Task.detached {output.fileHandleForReading.availableData}.value
+                    guard !update.isEmpty,engine === p else {return}
+                    applyRoute(String(decoding:update,as:UTF8.self))
+                }
+            }
             busy = false
             var count = 0
             while engine === p {
                 if !p.isRunning { stop(); status = "引擎已退出"; return }
+                let active=aeroInterface()
+                if active != global {
+                    global=active
+                    verified=false
+                    count=0
+                }
                 if count % 60 == 0 && !busy { probe() }
                 count += 1
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
@@ -128,9 +176,11 @@ final class Tunnel: ObservableObject {
         busy = true
         status = download ? "正在测速" : "正在验证出口"
         Task {
-            let r = await Task.detached { measure(download: download) }.value
+            let useTUN=global
+            let r = await Task.detached { measure(download: download,global:useTUN) }.value
             guard engine === p, p.isRunning else { return }
             busy = false
+            if useTUN != global {probe();return}
             if download {
                 if let n=r?.speed.split(separator:" ").first.flatMap({Double($0)}) { rates=Array((rates+[n]).suffix(20)) }
                 reading.speed = r?.speed ?? "失败"
@@ -140,7 +190,7 @@ final class Tunnel: ObservableObject {
                 reading.ip = r?.ip ?? "—"
                 reading.firstByte = r?.firstByte ?? "—"
             }
-            status = verified ? "代理已连接" : "出口验证失败"
+            status = verified ? (global ? "全局 TUN 已连接":"代理已连接") : "出口验证失败"
         }
     }
 
@@ -208,11 +258,11 @@ struct Dashboard:View {
             }.padding(.bottom,4)
             HStack(spacing:0) {
                 VStack(alignment:.leading,spacing:10) {
-                    Label("主备自动切换",systemImage:"arrow.triangle.branch").font(.headline)
+                    Label(tunnel.smart ? "智能选线 · 故障切换":"主备自动切换",systemImage:"arrow.triangle.branch").font(.headline)
                     Text(tunnel.status).font(.system(size:36,weight:.heavy)).lineLimit(1).minimumScaleFactor(0.49)
                     Text("出口 IP   "+tunnel.reading.ip).monospacedDigit().textSelection(.enabled)
                     Button(action:tunnel.toggle) {
-                        Label(tunnel.running ? "断开代理":"连接代理",systemImage:"power")
+                        Label(tunnel.running ? "断开连接":"连接代理",systemImage:"power")
                             .font(.system(size:15,weight:.bold)).foregroundStyle(.white)
                             .frame(width:150,height:44).background(ink,in:Capsule())
                     }.buttonStyle(.plain).padding(.top,10)
@@ -237,7 +287,17 @@ struct Dashboard:View {
                 }.pickerStyle(.segmented).frame(width:228).disabled(tunnel.running)
             }.padding(18).background(.white,in:RoundedRectangle(cornerRadius:18))
             HStack {
-                Text("仅代理手动配置的应用")
+                Toggle("智能选线",isOn:$tunnel.smart).toggleStyle(.switch).disabled(tunnel.running)
+                    .help("启动并行探测共约 1 MiB，之后每 5 分钟复测，每 30 分钟重测吞吐。")
+                Spacer()
+                Text(tunnel.routeInfo).font(.caption).monospacedDigit()
+                Spacer()
+                Button(tunnel.global ? "全局 TUN 运行中":"开启全局 TUN"){tunnel.startTUN()}
+                    .disabled(!tunnel.verified || tunnel.global || tunnel.busy)
+                    .help("先连接代理，终端授权后按提示断开其他 VPN。断开连接会同时停止 TUN。")
+            }
+            HStack {
+                Text(tunnel.global ? "全局 TUN · 断开连接同时退出":"本地代理 · 全局模式需管理员授权")
                 Spacer()
                 Text(sync.message).lineLimit(1).help(sync.message)
                 Link(destination:URL(string:"https://github.com/simplewei/AeroVPN/blob/main/GOOGLE.md")!) {Image(systemName:"questionmark.circle")}
