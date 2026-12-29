@@ -106,20 +106,6 @@ sub request {
     die "auth\n" unless $status==200;
     return eval {decode_json($raw)} || die "auth\n";
 }
-sub secret {
-    my ($version)=@_;
-    die "version\n" unless $version=~/\A(?:latest|[1-9][0-9]{0,17})\z/;
-    my $c=config();
-    my $token=exchange($c,'https://www.googleapis.com/auth/cloud-platform');
-    my $path="projects/$c->{project_id}/secrets/aerovpn-vless/versions/$version";
-    my $reply=request("https://secretmanager.googleapis.com/v1/$path:access","Authorization: Bearer $token\n",1);
-    my $data=$reply->{payload}{data}//'';
-    my $uuid=decode_base64($data);
-    die "format\n" unless encode_base64($uuid,'') eq $data;
-    $uuid=~s/\r?\n\z//;
-    die "format\n" unless $uuid=~/\A[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\z/i;
-    return $uuid;
-}
 sub exchange {
     my ($c,$scope)=@_;
     my $verifier=random();
