@@ -33,11 +33,11 @@ enum Vault {
     static func identifier(_ key:Data) -> String {
         Data(SHA256.hash(data:key).prefix(16)).base64EncodedString()
     }
-    static func key(_ id:String) throws -> Data {
+    static func key(_ id:String,quiet:Bool=false) throws -> Data {
         var q=query(id)
         q[kSecReturnData as String]=true
         var item:CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary,&item)==errSecSuccess,
+        guard try KeyAccess.read(q,quiet:quiet,item:&item)==errSecSuccess,
               let bytes=item as? Data, bytes.count==32, identifier(bytes)==id else {throw VaultError.key}
         return bytes
     }
@@ -46,7 +46,8 @@ enum Vault {
         q[kSecAttrAccessible as String]=kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         q[kSecValueData as String]=key
         let status=SecItemAdd(q as CFDictionary,nil)
-        guard status==errSecSuccess || status==errSecDuplicateItem,
+        if status==errSecSuccess {return}
+        guard status==errSecDuplicateItem,
               try self.key(identifier(key))==key else {throw VaultError.key}
     }
     static func encrypt(_ profile:Data,_ key:Data) throws -> Data {
@@ -56,9 +57,9 @@ enum Vault {
         guard let combined=sealed.combined else {throw VaultError.invalid}
         return header+combined
     }
-    static func lookup(_ box:Data) throws -> Data {
+    static func lookup(_ box:Data,quiet:Bool=false) throws -> Data {
         guard box.starts(with:prefix),box.count>prefix.count+44 else {throw VaultError.invalid}
-        return try key(box.dropFirst(prefix.count).prefix(16).base64EncodedString())
+        return try key(box.dropFirst(prefix.count).prefix(16).base64EncodedString(),quiet:quiet)
     }
     static func decrypt(_ box:Data,_ key:Data) throws -> Data {
         let header=prefix+Data(SHA256.hash(data:key).prefix(16))
@@ -81,7 +82,6 @@ enum Vault {
     }
     static func save(_ box:Data,_ key:Data) throws {
         _=try decrypt(box,key)
-        try remember(key)
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
         try box.write(to:file,options:.atomic)
         try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:file.path)
@@ -155,7 +155,7 @@ struct Drive {
         return try JSONDecoder().decode(Entry.self,from:result).id
     }
 
-    func sync(upload:Bool?,code:String) async throws -> String {
+    func sync(upload:Bool?,code:String,quiet:Bool=false) async throws -> String {
         let drive=self
         let source=try? Vault.engine("export-profile")
         if upload==true && source==nil {throw VaultError.source}
@@ -164,15 +164,16 @@ struct Drive {
         if let id=remoteID {remote=try await drive.download(id)}
         if upload==nil && remote==nil {throw VaultError.empty}
         let key:Data
+        var generated=false
         if !code.isEmpty {
             guard let raw=Data(base64Encoded:code),raw.count==32 else {throw VaultError.invalid}
             key=raw
         } else if let remote {
-            key=try Vault.lookup(remote)
+            key=try Vault.lookup(remote,quiet:quiet)
         } else if upload==true {
             if FileManager.default.fileExists(atPath:Vault.file.path) {
                 key=try Vault.lookup(Data(contentsOf:Vault.file))
-            } else {key=Vault.generate()}
+            } else {key=Vault.generate();generated=true}
         } else {throw VaultError.empty}
         let defaults=UserDefaults.standard
         func hash(_ bytes:Data) -> String {Vault.identifier(bytes)}
@@ -186,6 +187,10 @@ struct Drive {
             defaults.set(hash(data),forKey:"cloudHash")
         }
         if upload==nil && decision == .conflict {throw VaultError.conflict}
+        // Only a supplied recovery code or a freshly generated key needs storage.
+        if !code.isEmpty || generated {
+            try Vault.remember(key)
+        }
         if upload==true || (upload==nil && decision == .push) {
             guard let box,let clear else {throw VaultError.source}
             if let remote,cloud==clear {
@@ -193,7 +198,6 @@ struct Drive {
                 mark(clear)
                 return "配置一致"
             }
-            try Vault.remember(key)
             guard try await drive.latest()==remoteID else {throw VaultError.conflict}
             let id=try await drive.upload(box)
             let readback=try await drive.download(id)
@@ -203,7 +207,7 @@ struct Drive {
             return "已上传，回读与解密校验通过"
         }
         guard let remote,let cloud else {throw VaultError.empty}
-        if upload==nil && (try? Vault.cached())==cloud {
+        if upload==nil,let local=try? Data(contentsOf:Vault.file), (try? Vault.decrypt(local,key))==cloud {
             mark(cloud)
             return "已同步"
         }
@@ -228,7 +232,7 @@ struct SyncPanel:View {
                 Button(sync.signed ? "立即同步" : "Google 登录并同步") {sync.run(nil)}
                 if sync.signed {Button("退出登录"){sync.logout()}}
             }.disabled(busy)
-            Text("备份本机 Hiddify 主备节点及凭据。仅上传 AES-256-GCM 密文，恢复时只更新 AeroVPN 缓存。").fixedSize(horizontal:false,vertical:true)
+            Text("后台无法读取钥匙串时暂停同步。手动同步可能分别请求 Google 令牌和节点密钥。仅上传 AES-256-GCM 密文，恢复时只更新 AeroVPN 缓存。").fixedSize(horizontal:false,vertical:true)
             SecureField("新设备请粘贴恢复码，本机留空",text:$code)
             HStack {
                 Button("备份本机节点") {run(true)}.disabled(!code.isEmpty)
