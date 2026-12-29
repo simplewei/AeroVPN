@@ -23,3 +23,5 @@
 - Google 外部测试模式下，Drive [刷新令牌通常 7 天过期](https://developers.google.com/identity/protocols/oauth2#expiration)。正式模式仍可能因撤销或长期不使用等原因需要重新登录。
 - 修改后重新备份会创建一个版本，保留旧版本，默认按创建时间恢复最新版本。内容相同时不重复上传。请避免多台设备同时写入。
 - 通过 [Google 账号](https://myaccount.google.com/connections) 管理授权。[Drive 专用应用目录说明](https://developers.google.com/workspace/drive/api/guides/appdata)。
+
+- 0.5.1 起后台同步禁用钥匙串交互，遇到访问限制会暂停。手动同步时 macOS 可能分别提示访问 Google 刷新令牌和备份密钥。请核对应用及项目名称，无法确认时拒绝。无需关闭钥匙串保护。临时签名的应用重新编译后可能需要再次授权。
